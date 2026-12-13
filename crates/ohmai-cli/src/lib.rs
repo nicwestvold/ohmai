@@ -104,14 +104,14 @@ fn machine(snapshot: &Snapshot) -> Result<serde_json::Value, String> {
                 "last_evidence_at_ms": row.last_evidence_at.map(millis),
             }));
         }
-        reports.push(json!({
-            "provider": provider(report.provider), "coverage": coverage(report.coverage),
-            "sessions": sessions,
-        }));
+        let mut result =
+            json!({"provider":provider(report.provider), "coverage":coverage(report.coverage)});
+        result["sessions"] = serde_json::Value::Array(sessions);
+        reports.push(result);
     }
-    Ok(
-        json!({"version": 1, "mode": mode(snapshot.mode), "observed_at_ms": millis(snapshot.observed_at), "reports": reports}),
-    )
+    let mut result = json!({"version":1, "mode":mode(snapshot.mode), "observed_at_ms":millis(snapshot.observed_at)});
+    result["reports"] = serde_json::Value::Array(reports);
+    Ok(result)
 }
 
 fn table(snapshot: &Snapshot) -> String {
@@ -161,6 +161,56 @@ fn table(snapshot: &Snapshot) -> String {
         }
     }
     output
+}
+
+/// Sequence numbers are scoped to a single child process. Each update replaces
+/// the full snapshot, including removals and provider coverage changes.
+pub fn watch(
+    observer: ohmai_core::Observer,
+    json: bool,
+    mut out: impl std::io::Write,
+) -> std::io::Result<()> {
+    use std::time::{Duration, Instant};
+    let mut stream = observer.watch();
+    let mut sequence = 0u64;
+
+    if stream.fallback() {
+        eprintln!("ohmai: filesystem notifications unavailable, using periodic scans");
+    }
+    let mut event = "snapshot";
+    loop {
+        if json {
+            let mut record = json!({
+                "version": 1, "seq": sequence, "event": event,
+                "at_ms": millis(stream.current().observed_at),
+                "monitor": if stream.fallback() { "rescan" } else { "native" },
+            });
+            if matches!(event, "snapshot" | "update") {
+                record["snapshot"] = machine(stream.current()).map_err(std::io::Error::other)?;
+            }
+            serde_json::to_writer(&mut out, &record).map_err(std::io::Error::from)?;
+            writeln!(out)?;
+        } else {
+            writeln!(out, "{}", table(stream.current()))?;
+        }
+        out.flush()?;
+        sequence += 1;
+        if json && event == "snapshot" {
+            event = "ready";
+            continue;
+        }
+        let last = Instant::now();
+        loop {
+            if stream.wait() {
+                event = "update";
+                break;
+            }
+            if json && last.elapsed() >= Duration::from_secs(4) {
+                event = "heartbeat";
+                break;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

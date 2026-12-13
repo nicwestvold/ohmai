@@ -15,11 +15,22 @@ pub enum Sources {
 
 pub struct Observer {
     pub(crate) sources: Sources,
-    codex: codex::Reader,
+    pub(crate) codex: codex::Reader,
 }
 
 impl Observer {
-    pub fn new(sources: Sources) -> Self {
+    pub fn new(mut sources: Sources) -> Self {
+        // Native callbacks use absolute paths, including /private/var on macOS.
+        // Keep explicit symlink roots intact so the scanner can reject them.
+        if let Sources::Live { claude, codex } = &mut sources {
+            for root in [claude, codex] {
+                if !root.is_symlink()
+                    && let Ok(canonical) = root.canonicalize()
+                {
+                    *root = canonical;
+                }
+            }
+        }
         Self {
             sources,
             codex: codex::Reader::default(),

@@ -9,6 +9,10 @@ publish.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 humantime = "2"
+notify = "8"
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

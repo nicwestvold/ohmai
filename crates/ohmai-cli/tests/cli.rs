@@ -149,3 +149,70 @@ fn default_sources_are_live_and_explicit_paths_are_isolated() {
     assert_eq!(v["mode"], "replay");
     assert_eq!(v["reports"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn watch_streams_initial_state_readiness_and_replacements() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::Stdio,
+        sync::mpsc,
+        time::Duration,
+    };
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("one.json");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ohmai"))
+        .args(["watch", "--json", "--claude-dir"])
+        .arg(dir.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut seq = 0;
+        let mut next = || {
+            let line = rx.recv_timeout(Duration::from_secs(12)).unwrap();
+            let event: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(event["version"], 1);
+            assert_eq!(event["seq"], seq);
+            seq += 1;
+            event
+        };
+        let initial = next();
+        assert_eq!(initial["event"], "snapshot");
+        assert_eq!(initial["snapshot"]["mode"], "replay");
+        assert_eq!(
+            initial["snapshot"]["reports"][0]["sessions"],
+            serde_json::json!([])
+        );
+        assert_eq!(next()["event"], "ready");
+        let mut update = || {
+            for _ in 0..3 {
+                let record = next();
+                if record["event"] == "update" {
+                    return record["snapshot"]["reports"][0].clone();
+                }
+                assert_eq!(record["event"], "heartbeat");
+            }
+            panic!("watch missed a state change");
+        };
+        fs::write(&path, r#"{"sessionId":"example","status":"waiting"}"#).unwrap();
+        assert_eq!(update()["sessions"][0]["activity"], "waiting");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(update()["sessions"], serde_json::json!([]));
+    }));
+    let _ = child.kill();
+    child.wait().unwrap();
+    reader.join().unwrap();
+    if let Err(reason) = result {
+        std::panic::resume_unwind(reason);
+    }
+}

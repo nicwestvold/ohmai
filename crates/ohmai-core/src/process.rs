@@ -1,5 +1,5 @@
-//! One process query per scan, restricted to candidate PIDs. No command lines.
-use std::{collections::HashMap, process::Command, time::SystemTime};
+//! Inspect only candidate PIDs. No process command lines.
+use std::{collections::HashMap, time::SystemTime};
 
 pub(crate) type Starts = HashMap<u32, SystemTime>;
 
@@ -18,7 +18,46 @@ pub(crate) fn start_time(text: &str) -> Option<SystemTime> {
     humantime::parse_rfc3339(&format!("{year}-{month:02}-{day:02}T{clock}Z")).ok()
 }
 
+/// Avoid spawning a ps child every time a Claude status file changes.
+#[cfg(target_os = "macos")]
 pub(crate) fn starts(pids: &[u32]) -> Option<Starts> {
+    use std::{mem::MaybeUninit, time::Duration};
+    let mut starts = Starts::new();
+    for &pid in pids {
+        let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+        let size = size_of::<libc::proc_bsdinfo>() as i32;
+        // SAFETY: PROC_PIDTBSDINFO writes a proc_bsdinfo into the provided
+        // aligned buffer. Only inspect it when the kernel returned the full size.
+        let count = unsafe {
+            libc::proc_pidinfo(
+                pid.try_into().ok()?,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if count != size {
+            if count <= 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                continue;
+            }
+            return None;
+        }
+        // SAFETY: the full structure was initialized above.
+        let info = unsafe { info.assume_init() };
+        if info.pbi_status != libc::SZOMB {
+            starts.insert(
+                pid,
+                SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(info.pbi_start_tvsec))?,
+            );
+        }
+    }
+    Some(starts)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn starts(pids: &[u32]) -> Option<Starts> {
+    use std::process::Command;
     // Including ourselves distinguishes "all candidates exited" from ps failure.
     let own = std::process::id();
     let mut ids = own.to_string();
@@ -39,6 +78,7 @@ pub(crate) fn starts(pids: &[u32]) -> Option<Starts> {
     starts.contains_key(&own).then_some(starts)
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn parse(text: &str) -> Option<Starts> {
     let mut starts = Starts::new();
     for line in text.lines() {

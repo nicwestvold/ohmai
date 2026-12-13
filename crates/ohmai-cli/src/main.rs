@@ -1,14 +1,23 @@
 use ohmai_core::{Coverage, Observer, Sources};
-use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::SystemTime};
+use std::{
+    env,
+    ffi::OsString,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+    time::SystemTime,
+};
 
 const HELP: &str = "ohmai — local coding agent sessions
 
 Usage: ohmai ls [--claude-dir DIR] [--codex-dir DIR] [--json]
+       ohmai watch [--claude-dir DIR] [--codex-dir DIR] [--json]
        ohmai --help | --version
 
 Defaults to local Claude sessions and the last 24h of Codex rollout writes.
 Any directory flag switches to file replay only, without process checks.
-An open Codex turn cannot tell us whether approval is needed.";
+An open Codex turn cannot tell us whether approval is needed.
+Watch prints changes until Ctrl-C. --json streams versioned NDJSON.";
 
 #[derive(Default)]
 struct Listing {
@@ -60,15 +69,33 @@ impl Listing {
         }))
     }
 
-    fn run(self) -> ExitCode {
+    fn run(self, watch: bool) -> ExitCode {
         let json = self.json;
         let Some(mut observer) = self.observer() else {
             eprintln!("ohmai: cannot locate home directory");
             return ExitCode::FAILURE;
         };
+        if watch {
+            return match ohmai_cli::watch(observer, json, io::stdout().lock()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("ohmai: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         let snapshot = observer.snapshot(SystemTime::now());
         match ohmai_cli::render(&snapshot, json) {
-            Ok(text) => println!("{text}"),
+            Ok(text) => {
+                if let Err(e) = writeln!(io::stdout().lock(), "{text}") {
+                    return if e.kind() == io::ErrorKind::BrokenPipe {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    };
+                }
+            }
             Err(message) => {
                 eprintln!("ohmai: {message}");
                 return ExitCode::FAILURE;
@@ -97,9 +124,16 @@ fn main() -> ExitCode {
             env!("CARGO_PKG_VERSION"),
             ohmai_core::VERSION
         ),
-        Some("ls") => {
+        Some(command @ ("ls" | "watch")) => {
+            let mut args = args.peekable();
+            if args.len() == 1
+                && matches!(args.peek().and_then(|v| v.to_str()), Some("-h" | "--help"))
+            {
+                println!("{HELP}");
+                return ExitCode::SUCCESS;
+            }
             if let Some(options) = Listing::parse(args) {
-                return options.run();
+                return options.run(command == "watch");
             }
             eprintln!("Invalid listing arguments. Try 'ohmai --help'.");
             return ExitCode::from(2);

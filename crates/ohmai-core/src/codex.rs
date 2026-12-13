@@ -179,25 +179,75 @@ impl Reader {
         }
         let mut remaining = BYTE_BUDGET;
         let mut previous = std::mem::take(&mut self.files);
-        let mut latest = HashMap::<String, Session>::new();
         for (_, path) in recent.into_iter().take(MAX_FILES) {
             let Some((metadata, state)) = update(&path, previous.remove(&path), &mut remaining)
             else {
                 report.coverage = Coverage::Partial;
                 continue;
             };
-            let Some(row) = state.session() else {
+            if state.metadata.is_none() {
                 report.coverage = Coverage::Partial;
                 continue;
-            };
+            }
             self.files.insert(path, (metadata, state));
-            let entry = latest.entry(row.id.clone()).or_insert_with(|| row.clone());
-            if row.last_evidence_at > entry.last_evidence_at {
-                *entry = row;
+        }
+        self.summarize(report)
+    }
+
+    /// The common append case needs no archive walk. Discovery handles additions,
+    /// deletions, partial scans and notifications outside the known file set.
+    pub(crate) fn refresh(
+        &mut self,
+        root: &Path,
+        now: SystemTime,
+        paths: &[PathBuf],
+        coverage: Coverage,
+    ) -> Report {
+        if coverage != Coverage::Complete
+            || paths
+                .iter()
+                .any(|p| !self.files.contains_key(p) || p.is_symlink() || !p.is_file())
+        {
+            return self.discover(root, now);
+        }
+        let mut budget = BYTE_BUDGET;
+        let mut report = Report {
+            provider: Provider::Codex,
+            coverage,
+            sessions: vec![],
+        };
+        for path in paths {
+            if let Some(previous) = self.files.remove(path) {
+                match update(path, Some(previous), &mut budget) {
+                    Some((info, state)) if state.metadata.is_some() => {
+                        self.files.insert(path.clone(), (info, state));
+                    }
+                    _ => {
+                        report.coverage = Coverage::Partial;
+                    }
+                }
             }
         }
-        report.sessions = latest.into_values().collect();
-        report.sessions.sort_by(|a, b| a.id.cmp(&b.id));
+        self.summarize(report)
+    }
+
+    fn summarize(&self, mut report: Report) -> Report {
+        let mut latest = std::collections::BTreeMap::new();
+        for (path, (info, state)) in &self.files {
+            let Some(meta) = &state.metadata else {
+                continue;
+            };
+            let key = (state.last_evidence_at, info.modified().ok(), path);
+            let (best, source) = latest.entry(&meta.id).or_insert((key, state));
+            if key > *best {
+                *best = key;
+                *source = state;
+            }
+        }
+        report.sessions = latest
+            .into_values()
+            .filter_map(|(_, state)| state.session())
+            .collect();
         report
     }
 }
@@ -239,7 +289,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rollout-a.jsonl");
         fs::write(&path, OPEN).unwrap();
-        let first = update(&path, None, &mut BYTE_BUDGET.clone()).unwrap();
+        let mut initial_budget = BYTE_BUDGET;
+        let first = update(&path, None, &mut initial_budget).unwrap();
         let end = r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#;
         File::options()
             .append(true)

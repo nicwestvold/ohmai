@@ -14,3 +14,5 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod observer;
 pub use observer::{Observer, Sources};
+mod watch;
+pub use watch::Watch;
