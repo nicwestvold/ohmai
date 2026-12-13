@@ -5,7 +5,7 @@
 [tools]
 xcodegen = "2.46.0"
 gh = "2.104.0"
-node = "24"  # only for trying the pi extension (see CLAUDE.md)
+node = "24"  # only for trying the pi extension (see AGENTS.md)
 
 [tasks.test]
 description = "Run the package tests (fast; no Xcode project needed)"
