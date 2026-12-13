@@ -1,15 +1,16 @@
 # Using the ohmai CLI
 
-The CLI beta runs independently of the Mac app. Install or update from the repository root using stable Rust (edition 2024). Make sure `~/.local/bin` is on your shell's PATH.
+The CLI beta runs independently of the Mac app. Install or update from the repository root using stable Rust (edition 2024) and system SQLite 3 development libraries (included with the macOS SDK). Make sure `~/.local/bin` is on your shell's PATH.
 
 ```sh
 cargo install --path crates/ohmai-cli --locked --root "$HOME/.local"
 ohmai --version
 ohmai ls
+ohmai usage --today
 ohmai watch --codex-server
 ```
 
-Run `ohmai watch` for files only. Add `--json` to either command for machine output. Stop watch with Ctrl-C. To remove this installation, use `cargo uninstall --root "$HOME/.local" ohmai-cli`. Installing the CLI never adds a background service or changes any agent settings.
+Run `ohmai watch` for files only. Add `--json` to any command for machine output. Stop watch with Ctrl-C. To remove this installation, use `cargo uninstall --root "$HOME/.local" ohmai-cli`. Installing the CLI never adds a background service or changes any agent settings.
 
 To try the build without installing it, run the following from the repository root.
 
@@ -21,6 +22,34 @@ target/release/ohmai watch
 target/release/ohmai watch --json
 target/release/ohmai watch --codex-server --json
 ```
+
+## Usage and estimated cost
+
+Live `ohmai watch` collects usage while it runs. `ohmai usage` catches up on available history before printing totals. Both work without the Mac app. There is no daemon. The first import reads the available archives and can take time. Later runs skip unchanged files and resume appends. `ls` and explicit directory replay never open the ledger.
+
+```sh
+ohmai usage                            # month to date, grouped by agent
+ohmai usage --today --by model
+ohmai usage --since 2026-01-01 --agent codex --json
+ohmai usage --project .
+ohmai usage --session "$session_id"
+```
+
+Choose one of `--today`, `--month` (default) or `--since YYYY-MM-DD` for an inclusive local midnight through now. `--agent` limits import and reporting to `claude`, `codex` or `pi`. Combine it with an exact session ID or project working directory. Records with no project metadata are excluded by a project filter. Use `--by agent` or `--by model`.
+
+| Agent | Transcript directory | Accounting evidence |
+|---|---|---|
+| Claude | `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects` | Assistant usage once per message ID, with request ID as fallback |
+| Codex | `~/.codex/sessions` or `$CODEX_HOME/sessions` | Per-response `token_usage_record` in rollouts. Cumulative counters are ignored. |
+| Pi | `~/.pi/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions` | Saved assistant and standalone usage entries, keyed by session and entry ID |
+
+Tokens include uncached input, output, cache reads and cache writes. Reasoning is already included in output. Pi's recorded cost takes precedence, including an explicit zero. Otherwise the CLI estimates API-equivalent USD from the [bundled price table](../Packages/OhmaiCore/Sources/OhmaiUsage/Resources/prices.json). Rates apply at report time. Actual subscription charges can differ. Models without a rate, including Codex models in the current table, show unpriced tokens. A `+` marks a subtotal with missing rates.
+
+`usage --json` returns one version 1 object with `since`, `through_ms`, `prices_as_of`, `partial`, `group_by`, `groups` and `total`. Each group and total includes response and token counts, token categories, `known_cost_usd`, `unpriced_tokens` and `cost_usd`. The last field is null when any tokens are unpriced. Missing prices alone do not indicate a failed import. Incomplete imports report `partial: true`, warn on stderr and exit 1. A ledger failure can exit 1 without a report. Invalid flags exit 2.
+
+The CLI keeps local usage history in `~/.local/share/ohmai/usage.sqlite` including source paths, cursors, identifiers, project, model, timestamps, counts and recorded costs. It never stores message text. Each configured root has separate history. On first finding the shipping Mac app's v1 ledger for a default root, the CLI reads that provider's records once, including records whose transcripts are gone. It never writes to the app ledger. Only matching transcripts can supply missing project paths.
+
+Committed records survive transcript removal and CLI upgrades. The CLI does not automatically expire history. Collection is asynchronous. Files deleted before import, missing per-response records, unsupported formats and unsaved sessions can leave gaps even in a successful report. After stopping watch, run `ohmai usage` before cleaning out transcripts and check the exit status.
 
 ## Reading a live listing
 
@@ -64,7 +93,7 @@ target/release/ohmai watch --claude-dir "$sample" --codex-dir "$sample" --json
 
 Expect a waiting Claude session and an open Codex turn with unknown activity. The [Claude](../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/README.md) and [Codex](../Packages/OhmaiCore/Tests/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0/README.md) fixture sets each represent alternate states of one conversation.
 
-## JSON v1 contract
+## Session JSON v1 contract
 
 Use stdout for machine data and stderr for diagnostics. The human table is for interactive use. Consumers should ignore additional fields and providers, and reject unsupported versions. Removing a field or changing its meaning requires a new wire version. The CLI software version is independent of this contract.
 
@@ -79,7 +108,7 @@ Reports sort by provider name, then sessions by full ID and numeric PID within a
 | `freshness` | `recent`, `stale` or `unknown`, based on provider evidence |
 | `activity_since_ms`, `last_evidence_at_ms` | Optional provider activity start and most recent recorded evidence. A live wait can have no timestamp. |
 
-Exit codes apply to both commands. Invalid usage returns 2 and execution errors return 1. A partial or unavailable report causes `ls` to return 1 after emitting the snapshot. Watch continues and exposes coverage in the stream. An orderly close of the output pipe returns 0.
+For `ls` and `watch`, invalid arguments return 2 and execution errors return 1. A partial or unavailable report causes `ls` to return 1 after emitting the snapshot. Watch continues and exposes coverage in the stream. An orderly close of the output pipe returns 0.
 
 JSON v1 carries `mode` (live or replay), `observed_at_ms` and a list of provider reports. Session IDs are full, times are Unix milliseconds, and unavailable optional values are null. An example with one replay source follows.
 
@@ -116,6 +145,8 @@ cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --release --locked
 python3 scripts/check-watch.py --batches 100 --leaks
+# Optionally add --baseline /path/to/previous/ohmai for a comparison
+python3 scripts/check-usage.py
 # Exercise the bundled Pi extension with synthetic events using Node 24
 python3 scripts/check-pi.py
 # Test both wait flags and server reconnection using a disposable Codex server

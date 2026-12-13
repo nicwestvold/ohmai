@@ -10,6 +10,7 @@ name = "ohmai"
 path = "src/main.rs"
 
 [dependencies]
+ohmai-usage = { path = "../ohmai-usage" }
 ohmai-core = { path = "../ohmai-core" }
 serde_json.workspace = true
 

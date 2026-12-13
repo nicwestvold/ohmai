@@ -38,7 +38,7 @@ Download the disk image from [Releases](https://github.com/nicwestvold/ohmai/rel
 
 ## CLI beta
 
-[Install the standalone CLI from source](docs/cli-start.md) to list local sessions with `ohmai ls` or follow them with `ohmai watch`. Both commands support JSON output. The CLI runs in the foreground, independently of the menu bar app.
+[Install the standalone CLI from source](docs/cli-start.md) to list local sessions with `ohmai ls`, follow them with `ohmai watch` and review tokens and estimated cost with [`ohmai usage`](docs/cli-start.md#usage-and-estimated-cost). All three commands support JSON output. The CLI runs in the foreground, independently of the menu bar app.
 
 ## Learn more
 

@@ -163,6 +163,8 @@ fn watch_streams_initial_state_readiness_and_replacements() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("one.json");
     let mut child = Command::new(env!("CARGO_BIN_EXE_ohmai"))
+        .env_clear()
+        .env("HOME", dir.path())
         .args(["watch", "--json", "--claude-dir"])
         .arg(dir.path())
         .stdout(Stdio::piped())
@@ -213,6 +215,7 @@ fn watch_streams_initial_state_readiness_and_replacements() {
     let _ = child.kill();
     child.wait().unwrap();
     reader.join().unwrap();
+    assert!(!dir.path().join(".local/share/ohmai").exists());
     if let Err(reason) = result {
         std::panic::resume_unwind(reason);
     }

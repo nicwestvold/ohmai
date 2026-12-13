@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import tempfile
@@ -28,7 +29,7 @@ def sample(pid, label):
 
 def exercise(root, batches, leaks, soak_seconds):
     env = dict(os.environ, HOME=str(root), CLAUDE_CONFIG_DIR=str(root / ".claude"),
-               CODEX_HOME=str(root / ".codex"))
+               CODEX_HOME=str(root / ".codex"), PI_CODING_AGENT_DIR=str(root / ".pi/agent"))
     claude = root / ".claude/sessions"
     codex = root / ".codex/sessions/2026/12/12"
     claude.mkdir(parents=True)
@@ -84,7 +85,24 @@ def exercise(root, batches, leaks, soak_seconds):
         ready = read()
         print("Monitor:", ready["monitor"], flush=True)
         assert ready["event"] == "ready"
-        _, _, cpu_start = sample(child.pid, "Start")
+        sample(child.pid, "Start")
+        # Separate the one-time archive import from steady-state idle CPU.
+        db = root / ".local/share/ohmai/usage.sqlite"
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            if db.exists():
+                try:
+                    with sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True) as reader:
+                        offset = reader.execute("SELECT max(offset) FROM files").fetchone()[0]
+                    if offset == source.stat().st_size:
+                        break
+                except sqlite3.OperationalError:
+                    pass  # schema initialization
+            time.sleep(0.05)
+        else:
+            raise TimeoutError("Initial usage import did not finish")
+        reader.close()
+        _, _, cpu_start = sample(child.pid, "After 80 MiB import")
         started = time.monotonic()
         # ps reports hundredths of a second. Average across a full reconciliation.
         for _ in range(12):

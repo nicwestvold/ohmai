@@ -1,3 +1,4 @@
+mod usage;
 use ohmai_core::{Coverage, Observer, Sources};
 use std::{
     env,
@@ -12,11 +13,14 @@ const HELP: &str = "ohmai — local coding agent sessions
 
 Usage: ohmai ls [--claude-dir DIR] [--codex-dir DIR] [--pi-dir DIR] [--json]
        ohmai watch [--codex-server] [--claude-dir DIR] [--codex-dir DIR] [--pi-dir DIR] [--json]
+       ohmai usage [--today | --month | --since YYYY-MM-DD] [--agent claude|codex|pi]
+                   [--project DIR] [--session ID] [--by agent|model] [--json]
        ohmai --help | --version
 
 Defaults to Claude, Codex (24h plus live macOS writers) and the ohmai Pi extension.
 Any directory flag switches to file replay only, without process checks.
 On Unix, --codex-server adds live waits from an existing local Codex socket.
+Live watch saves usage locally. Usage catches up and defaults to this month.
 Watch prints changes until Ctrl-C. --json streams versioned NDJSON.";
 
 #[derive(Default)]
@@ -149,6 +153,7 @@ fn main() -> ExitCode {
             env!("CARGO_PKG_VERSION"),
             ohmai_core::VERSION
         ),
+        Some("usage") => return usage::run(args),
         Some(command @ ("ls" | "watch")) => {
             let mut args = args.peekable();
             if args.len() == 1

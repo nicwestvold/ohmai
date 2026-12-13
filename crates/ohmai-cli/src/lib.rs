@@ -174,6 +174,7 @@ pub fn watch(
     use std::time::{Duration, Instant};
     let mut stream = observer.watch();
     let mut sequence = 0u64;
+    let mut _collector = None;
 
     if stream.fallback() {
         eprintln!("ohmai: filesystem notifications unavailable, using periodic scans");
@@ -217,6 +218,13 @@ pub fn watch(
         if json && event == "snapshot" {
             event = "ready";
             continue;
+        }
+        // Flush the initial snapshot and readiness before starting any accounting.
+        if stream.current().mode == Mode::Live && matches!(event, "snapshot" | "ready") {
+            _collector = ohmai_usage::Config::local().and_then(|c| ohmai_usage::collect(c).ok());
+            if _collector.is_none() {
+                eprintln!("ohmai: usage collection unavailable, session observation continues");
+            }
         }
         let last = Instant::now();
         loop {

@@ -13,7 +13,7 @@ When a decision changes, update the relevant doc in the same change.
 
 ## Stack
 
-- Rust 2024 workspace at the repo root. `crates/ohmai-core` owns observation and `crates/ohmai-cli` builds the `ohmai` binary. Check with `cargo fmt --all --check`, `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+- Rust 2024 workspace at the repo root. `crates/ohmai-core` owns observation, `crates/ohmai-usage` owns local usage accounting and `crates/ohmai-cli` builds the `ohmai` binary. Check with `cargo fmt --all --check`, `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 - Swift 6 (strict concurrency), SwiftUI `MenuBarExtra`, `LSUIElement` (no Dock icon)
 - macOS 26+, Xcode 27
 - Not sandboxed (it reads `~/.claude`, `~/.codex`, `~/.pi`). Hardened runtime on.
@@ -53,7 +53,7 @@ Main components:
 ### Privacy
 - ohmai reads transcripts that contain the user's code and prompts. Parsing code extracts **only** usage numbers and session metadata (agent, model, project path, timestamps, token counts).
 - Never store, log or display message content.
-- Keep Swift usage transcript parsing in `OhmaiTranscripts`. Rust readers expose only allowlisted observation metadata. Test with synthetic or sanitized files and never use real agent directories as test inputs.
+- Keep Swift usage transcript parsing in `OhmaiTranscripts`. Rust readers expose only allowlisted observation metadata and usage totals. Keep accounting off the session observation thread. Test with synthetic or sanitized files and never use real agent directories as test inputs.
 - **No network calls. At all.** ohmai makes no network requests, and has no in-app updater (see `docs/updates.md`). Don't add analytics, crash reporting, remote price fetching, or update checks.
 
 ### Keeping the Mac awake safely
