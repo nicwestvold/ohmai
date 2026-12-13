@@ -258,3 +258,20 @@ fn pi_replay_is_isolated_and_live_reports_have_stable_order() {
         ])
     );
 }
+
+#[test]
+fn server_observation_is_opt_in_and_live_watch_only() {
+    for args in [
+        vec!["ls", "--codex-server"],
+        vec!["watch", "--codex-server", "--pi-dir", "example"],
+        vec!["watch", "--codex-server", "--codex-server"],
+        vec!["watch", "--no-daemon"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_ohmai"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+    }
+}

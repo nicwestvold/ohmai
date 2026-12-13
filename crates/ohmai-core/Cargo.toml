@@ -14,5 +14,6 @@ notify = "8"
 [dev-dependencies]
 tempfile.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

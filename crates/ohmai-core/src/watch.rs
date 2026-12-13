@@ -7,7 +7,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError},
+        mpsc::{self, Receiver, SyncSender},
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -19,21 +19,19 @@ const QUEUE: usize = 32;
 
 struct Notifications {
     _watcher: RecommendedWatcher,
-    paths: Receiver<PathBuf>,
     overflow: Arc<AtomicBool>,
     fallback: bool,
     roots: Vec<(PathBuf, bool)>,
 }
 
-fn subscribe(sources: &Sources) -> notify::Result<Notifications> {
-    let (tx, paths) = mpsc::sync_channel(QUEUE);
+fn subscribe(sources: &Sources, tx: SyncSender<Option<PathBuf>>) -> notify::Result<Notifications> {
     let overflow = Arc::new(AtomicBool::new(false));
     let lost = overflow.clone();
     let mut watcher = RecommendedWatcher::new(
         move |event: notify::Result<Event>| {
             let Ok(event) = event else {
                 lost.store(true, Ordering::Release);
-                let _ = tx.try_send(PathBuf::new());
+                let _ = tx.try_send(Some(PathBuf::new()));
                 return;
             };
             if matches!(event.kind, EventKind::Access(_)) {
@@ -41,11 +39,11 @@ fn subscribe(sources: &Sources) -> notify::Result<Notifications> {
             }
             if event.need_rescan() || event.paths.is_empty() {
                 lost.store(true, Ordering::Release);
-                let _ = tx.try_send(PathBuf::new());
+                let _ = tx.try_send(Some(PathBuf::new()));
                 return;
             }
             for path in event.paths {
-                if tx.try_send(path).is_err() {
+                if tx.try_send(Some(path)).is_err() {
                     lost.store(true, Ordering::Release);
                     break;
                 }
@@ -79,7 +77,6 @@ fn subscribe(sources: &Sources) -> notify::Result<Notifications> {
     }
     Ok(Notifications {
         _watcher: watcher,
-        paths,
         overflow,
         fallback,
         roots,
@@ -88,6 +85,12 @@ fn subscribe(sources: &Sources) -> notify::Result<Notifications> {
 
 pub struct Watch {
     observer: Observer,
+    // None wakes for a status change. File notifications contain an absolute path.
+    tx: SyncSender<Option<PathBuf>>,
+    events: Receiver<Option<PathBuf>>,
+    #[cfg(unix)]
+    server: Option<crate::codex::server::Listener>,
+    connected: Option<bool>,
     notifications: Option<Notifications>,
     tick: Instant,
     reconcile: Instant,
@@ -97,10 +100,25 @@ pub struct Watch {
 impl Observer {
     pub fn watch(mut self) -> Watch {
         // Register before discovery so a concurrent write cannot fall into a startup gap.
-        let notifications = subscribe(&self.sources).ok();
+        let (tx, events) = mpsc::sync_channel(QUEUE);
+        let notifications = subscribe(&self.sources, tx.clone()).ok();
+        #[cfg(unix)]
+        let server = self
+            .server
+            .take()
+            .map(|path| crate::codex::server::Listener::new(path, tx.clone()));
+        #[cfg(unix)]
+        let connected = server.as_ref().map(|_| false);
+        #[cfg(not(unix))]
+        let connected = None;
         let current = self.snapshot(SystemTime::now());
         Watch {
             observer: self,
+            tx,
+            events,
+            #[cfg(unix)]
+            server,
+            connected,
             notifications,
             tick: Instant::now(),
             reconcile: Instant::now(),
@@ -114,6 +132,10 @@ impl Watch {
         &self.current
     }
 
+    pub fn codex_server_connected(&self) -> Option<bool> {
+        self.connected
+    }
+
     pub fn fallback(&self) -> bool {
         self.notifications.as_ref().is_none_or(|n| n.fallback)
     }
@@ -124,30 +146,28 @@ impl Watch {
         let mut changed = Vec::new();
         let mut reset = false;
         let mut overflow = false;
-        if let Some(n) = &self.notifications {
-            match n.paths.recv_timeout(timeout) {
-                Ok(path) => {
-                    changed.push(path);
-                    std::thread::sleep(COALESCE);
-                    changed.extend(n.paths.try_iter().take(QUEUE));
-                    overflow = n.overflow.swap(false, Ordering::AcqRel);
-                    changed.sort_unstable();
-                    changed.dedup();
-                    reset = changed.iter().any(|p| p.as_os_str().is_empty());
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    std::thread::sleep(timeout);
-                    reset = true;
-                }
+        if let Ok(event) = self.events.recv_timeout(timeout) {
+            std::thread::sleep(COALESCE);
+            changed.extend(
+                std::iter::once(event)
+                    .chain(self.events.try_iter().take(QUEUE))
+                    .flatten(),
+            );
+            if let Some(n) = &self.notifications {
+                overflow = n.overflow.swap(false, Ordering::AcqRel);
             }
-        } else {
-            std::thread::sleep(timeout);
+            changed.sort_unstable();
+            changed.dedup();
+            reset = changed.iter().any(|p| p.as_os_str().is_empty());
         }
         let tick = self.tick.elapsed() >= TICK;
         if tick {
             self.tick = Instant::now();
             self.observer.codex.invalidate_writers();
+            #[cfg(unix)]
+            if let Some(server) = &mut self.server {
+                server.retry();
+            }
         }
         let now = SystemTime::now();
         let reconcile = self.reconcile.elapsed() >= RECONCILE;
@@ -160,7 +180,7 @@ impl Watch {
         }
         reset |= reconcile && self.fallback();
         if reset {
-            self.notifications = subscribe(&self.observer.sources).ok();
+            self.notifications = subscribe(&self.observer.sources, self.tx.clone()).ok();
             full = true;
         }
         let was = self.current.observed_at;
@@ -172,7 +192,13 @@ impl Watch {
             .any(|s| s.freshness(was) != s.freshness(now));
         if full {
             self.reconcile = Instant::now();
-            let next = self.observer.snapshot(now);
+            let mut next = self.observer.snapshot(now);
+            #[cfg(unix)]
+            if let Some(server) = &self.server {
+                for report in &mut next.reports {
+                    server.apply(report);
+                }
+            }
             updated |= next.reports != self.current.reports;
             self.current = next;
         } else {
@@ -180,7 +206,7 @@ impl Watch {
                 self.observer.codex.check_cached(&mut changed);
             }
             for report in &mut self.current.reports {
-                let next = match (&self.observer.sources, report.provider) {
+                let mut next = match (&self.observer.sources, report.provider) {
                     (Sources::Live { claude: root, .. }, Provider::Claude)
                         if (tick
                             && (!report.sessions.is_empty()
@@ -202,6 +228,15 @@ impl Watch {
                             || tick && report.coverage == Coverage::Unavailable =>
                     {
                         crate::pi::scan(root)
+                    }
+                    #[cfg(unix)]
+                    (Sources::Live { codex: root, .. }, Provider::Codex)
+                        if self
+                            .server
+                            .as_ref()
+                            .is_some_and(|server| server.needs_discovery(report, tick)) =>
+                    {
+                        self.observer.codex.discover(root, now)
                     }
                     (Sources::Live { codex: root, .. }, Provider::Codex)
                         if changed.iter().any(|p| p.starts_with(root))
@@ -233,12 +268,28 @@ impl Watch {
                     {
                         crate::codex::scan(root)
                     }
-                    _ => continue,
+                    _ => {
+                        #[cfg(unix)]
+                        if let Some(server) = &self.server {
+                            updated |= server.apply(report);
+                        }
+                        continue;
+                    }
                 };
+                #[cfg(unix)]
+                if let Some(server) = &self.server {
+                    server.apply(&mut next);
+                }
                 updated |= *report != next;
                 *report = next;
             }
             self.current.observed_at = now;
+        }
+        #[cfg(unix)]
+        if let Some(server) = &self.server {
+            let connected = Some(server.connected());
+            updated |= self.connected != connected;
+            self.connected = connected;
         }
         updated || reset
     }

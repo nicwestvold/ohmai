@@ -11,12 +11,12 @@ use std::{
 const HELP: &str = "ohmai — local coding agent sessions
 
 Usage: ohmai ls [--claude-dir DIR] [--codex-dir DIR] [--pi-dir DIR] [--json]
-       ohmai watch [--claude-dir DIR] [--codex-dir DIR] [--pi-dir DIR] [--json]
+       ohmai watch [--codex-server] [--claude-dir DIR] [--codex-dir DIR] [--pi-dir DIR] [--json]
        ohmai --help | --version
 
 Defaults to Claude, Codex (24h plus live macOS writers) and the ohmai Pi extension.
 Any directory flag switches to file replay only, without process checks.
-An open Codex turn cannot tell us whether approval is needed.
+On Unix, --codex-server adds live waits from an existing local Codex socket.
 Watch prints changes until Ctrl-C. --json streams versioned NDJSON.";
 
 #[derive(Default)]
@@ -25,6 +25,7 @@ struct Listing {
     codex: Option<PathBuf>,
     pi: Option<PathBuf>,
     json: bool,
+    server: bool,
 }
 
 impl Listing {
@@ -35,6 +36,11 @@ impl Listing {
                 "--claude-dir" if options.claude.is_none() => &mut options.claude,
                 "--codex-dir" if options.codex.is_none() => &mut options.codex,
                 "--pi-dir" if options.pi.is_none() => &mut options.pi,
+                #[cfg(unix)]
+                "--codex-server" if !options.server => {
+                    options.server = true;
+                    continue;
+                }
                 "--json" if !options.json => {
                     options.json = true;
                     continue;
@@ -46,6 +52,11 @@ impl Listing {
                 return None;
             }
             *slot = Some(dir.into());
+        }
+        if options.server
+            && (options.claude.is_some() || options.codex.is_some() || options.pi.is_some())
+        {
+            return None;
         }
         Some(options)
     }
@@ -74,11 +85,21 @@ impl Listing {
     }
 
     fn run(self, watch: bool) -> ExitCode {
+        if self.server && !watch {
+            eprintln!("--codex-server requires live watch");
+            return ExitCode::from(2);
+        }
+        #[cfg(unix)]
+        let server = self.server;
         let json = self.json;
         let Some(mut observer) = self.observer() else {
             eprintln!("ohmai: cannot locate home directory");
             return ExitCode::FAILURE;
         };
+        #[cfg(unix)]
+        if server {
+            observer = observer.with_codex_server();
+        }
         if watch {
             return match ohmai_cli::watch(observer, json, io::stdout().lock()) {
                 Ok(()) => ExitCode::SUCCESS,

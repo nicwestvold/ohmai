@@ -34,12 +34,13 @@ The passive observer only initializes. It opts out of `thread/started`, receives
 
 A late observer can find the ID via `thread/loaded/list`. A subsequent `thread/read` with `includeTurns: false` returned the current flag **and the synthetic prompt in the preview**. Turning off history still exposes message content. The probe checks this with a synthetic marker and prints only the presence of the marker.
 
-## If we add a client
+## CLI implementation
 
-- Require an explicitly selected, already running local endpoint. Keep discovery and recovery through rollouts. Never start a server, resume threads or handle user requests in the observer.
-- Prefer status notifications only. On reconnect, discard old flags and treat activity as unknown until a new status arrives. Before adding an initial read, decide whether receiving a preview is acceptable. Bound frames, ignore unrelated fields and never retain, print or log raw events or errors.
-- Match by thread ID. Keep turn state, process evidence and activity independent. A wait flag is direct evidence of waiting. An active status without a wait flag alone cannot establish progress. Invalidate server-derived activity on disconnect or unload.
-- Test endpoint availability for the actual CLI and desktop workflows, multi-client behavior, reconnects, event volume and idle cost before enabling an integration. Keep Swift power decisions independent.
+Use `ohmai watch --codex-server` to opt in. The observer initializes a WebSocket over the Unix control socket and sends only the initialization handshake. It checks the owner of the control directory, link and resolved socket. The control directory must exclude group and other writers. On macOS the peer UID must also match. The client accepts Codex's own symlink at the socket path.
+
+One reader thread handles notifications for this foreground command. Incoming frames and assembled messages are limited to 256 KiB each. The reader retains at most 64 waiting thread IDs. It discards other message fields, clears waits on failure and retries on a five-second health tick. Repeated notifications coalesce through the bounded filesystem wake queue. A wait that arrives before the rollout can trigger discovery and one delayed retry. No notification creates a session by itself.
+
+The CLI uses only approval and user-input flags as positive activity evidence. It never infers work from an empty flag list. It skips initial thread reads because of the preview exposure above. The opt-in mode does not change sleep policy, one-shot listings or explicit replay.
 
 ## Reproduce
 
@@ -47,5 +48,8 @@ Use a local Codex binary and uv with the pinned websockets dependency cached. Th
 
 ```sh
 cargo build --release --locked
+# Exercise live waits and reconnection with a disposable server
+uv run --offline scripts/probe-codex.py --server-only
+# Also test independent TUI launches
 uv run --offline scripts/probe-codex.py
 ```

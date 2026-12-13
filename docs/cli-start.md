@@ -8,19 +8,26 @@ target/release/ohmai ls
 target/release/ohmai ls --json
 target/release/ohmai watch
 target/release/ohmai watch --json
+target/release/ohmai watch --codex-server --json
 ```
 
 ## Reading a live listing
 
 - **Claude Code** uses numeric status files in `~/.claude/sessions` or `$CLAUDE_CONFIG_DIR/sessions`. The filename and recorded PID must agree. macOS uses the kernel process start time. Other platforms try `/bin/ps` in UTC. The observer excludes exited processes, zombies and detected PID reuse. It allows five seconds of clock skew against `procStart`, falling back to a check that the process could have existed at `startedAt`. Missing identity evidence leaves liveness unknown. A failed process lookup marks coverage partial. A resumed conversation can have multiple distinct live processes.
-- **Codex** uses `rollout-*.jsonl` files modified in the last 24 hours under `~/.codex/sessions` or `$CODEX_HOME/sessions`. The latest evidence per session ID wins. The most recent turn can be open, completed, interrupted or unknown. On macOS the observer can also discover older rollouts held open by a writer, including on cold start. This applies to open turns and sampled rollouts with unknown turn state. A single observed process named `codex` holding the same device and inode open for writing yields its PID and `alive`. This identifies a writer, which may serve many sessions. Activity stays unknown, even during approval waits. Missing, conflicting or inconclusive writer evidence leaves the PID unset and liveness unknown. Replay skips process checks. A completed turn says nothing about whether the user's task succeeded.
+- **Codex** uses `rollout-*.jsonl` files modified in the last 24 hours under `~/.codex/sessions` or `$CODEX_HOME/sessions`. The latest evidence per session ID wins. The most recent turn can be open, completed, interrupted or unknown. On macOS the observer can also discover older rollouts held open by a writer, including on cold start. This applies to open turns and sampled rollouts with unknown turn state. A single observed process named `codex` holding the same device and inode open for writing yields its PID and `alive`. This identifies a writer, which may serve many sessions. The file reader leaves activity unknown. Live watch can also listen for waits through the opt-in local socket. Missing, conflicting or inconclusive writer evidence leaves the PID unset and liveness unknown. Replay skips process checks. A completed turn says nothing about whether the user's task succeeded.
 - **Pi** reads the existing [ohmai Pi extension](../Packages/OhmaiCore/Sources/OhmaiPiAdapter/Resources/ohmai.ts) status files under `~/Library/Application Support/ohmai/pi`. Enable the extension in the Mac app or copy the linked file to `~/.pi/agent/extensions/ohmai.ts` and reload Pi. The CLI never installs it automatically. Live mode validates the PID filename and process start. Unsaved sessions use `pid-<pid>`. A missing directory is absent. Replay with `--pi-dir DIR` uses version 1 JSON files without process checks. The reader ignores transcript paths and message content.
 - **Evidence age** comes from provider timestamps. Evidence at least an hour old is stale. Missing and future timestamps yield unknown. This is separate from the process check and the Mac app's sleep policy. A live Claude process may still be waiting even if its status has not changed in hours.
 - **Coverage** applies to the scan within this scope. A missing default provider directory is absent. An empty readable directory is complete. An inaccessible root is unavailable. A bad file, skipped history or exceeded scan limit produces partial results. A large rollout can still provide useful rows with partial coverage. For `ls`, exit 0 covers complete or absent sources, 1 covers partial or unavailable results and 2 is a usage error. Diagnostics go to stderr.
 
+## Optional Codex waits
+
+On Unix, `ohmai watch --codex-server` adds wait notifications to the file watcher. It uses only the configured Codex home's existing Unix control socket. It never launches or manages a server, requests a thread preview or handles requests. The file watcher runs throughout. An absent or inaccessible server is retried at health checks. Desktop coverage is unverified.
+
+A new approval or input wait can set a matching open or unknown turn to `activity: "waiting"`. The observer clears that signal on a subsequent non-wait status, thread close or disconnect. A wait already in progress at connection time can be missed. Connection time never replaces the provider's evidence timestamps. See the [experiment and privacy limits](codex-app-server.md).
+
 ## Watch protocol
 
-The foreground command prints the current table and replacements when state changes. Stop with Ctrl-C. With `--json`, stdout is newline-delimited JSON. Each record has `version: 1`, a zero-based increasing `seq`, the event name, Unix time `at_ms` and `monitor` (native or rescan).
+The foreground command prints the current table and replacements when state changes. Stop with Ctrl-C. With `--json`, stdout is newline-delimited JSON. When using `--codex-server`, each envelope also has `codex_server` (`connected` or `unavailable` until initialization succeeds or after disconnect). Each record has `version: 1`, a zero-based increasing `seq`, the event name, Unix time `at_ms` and `monitor` (native or rescan).
 
 | Event | Consumer action |
 |---|---|

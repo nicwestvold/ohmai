@@ -186,12 +186,30 @@ pub fn watch(
                 "at_ms": millis(stream.current().observed_at),
                 "monitor": if stream.fallback() { "rescan" } else { "native" },
             });
+            if let Some(connected) = stream.codex_server_connected() {
+                record["codex_server"] = json!(if connected {
+                    "connected"
+                } else {
+                    "unavailable"
+                });
+            }
             if matches!(event, "snapshot" | "update") {
                 record["snapshot"] = machine(stream.current()).map_err(std::io::Error::other)?;
             }
             serde_json::to_writer(&mut out, &record).map_err(std::io::Error::from)?;
             writeln!(out)?;
         } else {
+            if let Some(connected) = stream.codex_server_connected() {
+                writeln!(
+                    out,
+                    "Codex waits: {}",
+                    if connected {
+                        "connected"
+                    } else {
+                        "unavailable (files only)"
+                    }
+                )?;
+            }
             writeln!(out, "{}", table(stream.current()))?;
         }
         out.flush()?;

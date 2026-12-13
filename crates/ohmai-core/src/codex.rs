@@ -14,6 +14,8 @@ use std::{
 #[cfg(target_os = "macos")]
 mod writers;
 
+#[cfg(unix)]
+pub(crate) mod server;
 mod tail;
 use tail::update;
 

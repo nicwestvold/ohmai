@@ -18,6 +18,8 @@ pub enum Sources {
 pub struct Observer {
     pub(crate) sources: Sources,
     pub(crate) codex: codex::Reader,
+    #[cfg(unix)]
+    pub(crate) server: Option<PathBuf>,
 }
 
 impl Observer {
@@ -36,7 +38,21 @@ impl Observer {
         Self {
             sources,
             codex: codex::Reader::default(),
+            #[cfg(unix)]
+            server: None,
         }
+    }
+
+    /// Opt into status notifications on the configured Codex home's local socket.
+    /// This has no effect on snapshots, explicit replay or server lifecycle.
+    #[cfg(unix)]
+    pub fn with_codex_server(mut self) -> Self {
+        if let Sources::Live { codex, .. } = &self.sources {
+            self.server = codex
+                .parent()
+                .map(|home| home.join("app-server-control/app-server-control.sock"));
+        }
+        self
     }
 
     pub fn snapshot(&mut self, now: SystemTime) -> Snapshot {

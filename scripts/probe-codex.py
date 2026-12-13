@@ -3,6 +3,7 @@
 # dependencies = ["websockets==16.1.1"]
 # ///
 """Probe only a disposable Codex app server. Never connect to a user daemon."""
+import argparse
 import json
 import os
 import pty
@@ -202,8 +203,29 @@ def independent_clients(root, env, binary, mock):
         assert not list(test_helpers(root))
 
 
-def probe(root, mock):
-    path = root / "test.sock"
+def watch_event(watch, predicate):
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        if not select.select([watch.stdout], [], [], 12)[0]:
+            break
+        line = watch.stdout.readline()
+        assert line and b"synthetic" not in line
+        event = json.loads(line)
+        if predicate(event):
+            return
+    raise TimeoutError("Expected ohmai watch transition")
+
+
+def observed_activity(event, thread_id, activity):
+    for report in event.get("snapshot", {}).get("reports", []):
+        if report["provider"] == "codex":
+            return any(s["id"] == thread_id and s["activity"] == activity
+                       for s in report["sessions"])
+    return False
+
+
+def probe(root, mock, server_only):
+    path = root / CONTROL
     env = dict(PATH=os.environ["PATH"], HOME=str(root), CODEX_HOME=str(root),
                HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1",
                NO_PROXY="127.0.0.1,localhost")
@@ -223,7 +245,11 @@ trust_level = "trusted"
     binary = shutil.which("codex")
     if not binary:
         raise RuntimeError("Codex CLI is required for the isolated app-server test")
-    independent_clients(root, env, binary, mock)
+    if not server_only:
+        independent_clients(root, env, binary, mock)
+    path.parent.mkdir(exist_ok=True, mode=0o700)
+    if path.is_socket():
+        path.unlink()
     cmd = [binary, "app-server", "--listen", f"unix://{path}"]
     with (root / "log").open("w") as log:
         server = subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL,
@@ -235,10 +261,20 @@ trust_level = "trusted"
                 if server.poll() is not None:
                     raise RuntimeError((root / "log").read_text()[-600:])
                 time.sleep(0.05)
+            print("Control socket is symlink:", path.is_symlink())
             with ExitStack() as stack:
                 owner = Client(stack, path, "test_owner", owner=True)
                 observer = Client(stack, path, "test_observer")
-                for flag in ("waitingOnApproval", "waitingOnUserInput"):
+                ohmai = Path(__file__).resolve().parents[1] / "target/release/ohmai"
+                watch = stack.enter_context(subprocess.Popen(
+                    [ohmai, "watch", "--json", "--codex-server"], env=env,
+                    stdout=subprocess.PIPE, bufsize=0))
+                stack.callback(watch.terminate)
+                watch_event(watch, lambda e: e["codex_server"] == "connected")
+                for flag in ("waitingOnApproval", "waitingOnUserInput", "disconnect"):
+                    cut = flag == "disconnect"
+                    if cut:
+                        flag = "waitingOnApproval"
                     mock.question = flag == "waitingOnUserInput"
                     mock.sent = False
                     owner.methods.clear()
@@ -258,6 +294,21 @@ trust_level = "trusted"
                     assert statuses[0]["type"] == "active"
                     if sys.platform == "darwin":
                         verify_rollout(env, thread["id"], server.pid)
+                    watch_event(watch, lambda e: observed_activity(e, thread["id"], "waiting"))
+                    print("ohmai watch detected", flag)
+                    if cut:
+                        # Kill only this disposable owner during a wait. Keep ohmai running.
+                        server.kill()
+                        server.wait(timeout=5)
+                        watch_event(watch, lambda e: e["codex_server"] == "unavailable"
+                                    and observed_activity(e, thread["id"], "unknown"))
+                        path.unlink(missing_ok=True)
+                        server = subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                                  stdout=subprocess.DEVNULL, stderr=log)
+                        watch_event(watch, lambda e: e["codex_server"] == "connected"
+                                    and observed_activity(e, thread["id"], "unknown"))
+                        print("Disconnected, cleared wait, reconnected without restoring stale status")
+                        break
                     with ExitStack() as late_stack:
                         late = Client(late_stack, path, "late_observer")
                         assert thread["id"] in late.call("thread/loaded/list", {})["data"]
@@ -272,6 +323,7 @@ trust_level = "trusted"
                     observer.until(lambda: statuses[-1]["type"] == "idle")
                     assert "thread/started" not in observer.methods
                     assert not any(m.startswith(("item/", "turn/")) for m in observer.methods)
+                    watch_event(watch, lambda e: observed_activity(e, thread["id"], "unknown"))
                     print("Passive observer:", statuses)
         finally:
             server.terminate()
@@ -283,10 +335,13 @@ trust_level = "trusted"
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server-only", action="store_true", help="skip independent TUI launches")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="ohmai-") as temp:
         with ThreadingHTTPServer(("127.0.0.1", 0), MockResponses) as mock:
             Thread(target=mock.serve_forever, daemon=True).start()
             try:
-                probe(Path(temp), mock)
+                probe(Path(temp), mock, args.server_only)
             finally:
                 mock.shutdown()
