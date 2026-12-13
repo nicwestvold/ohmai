@@ -2,7 +2,7 @@
 
 ## Rust CLI
 
-Use stable Rust with edition 2024 support, rustfmt and Clippy. From the repo root, run `cargo run --locked -- --help` and `cargo test --workspace --locked`. See [the first milestone](cli-start.md) for the full checks and implementation assignments. Xcode is unnecessary for the CLI.
+Use stable Rust with edition 2024 support, rustfmt and Clippy. From the repo root, run `cargo run --locked -- --help` and `cargo test --workspace --locked`. See [the CLI guide](cli-start.md) for the full checks and implementation assignments. Xcode is unnecessary for the CLI.
 
 ## Mac app
 

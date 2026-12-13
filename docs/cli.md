@@ -8,7 +8,7 @@ The plan is a reusable Rust library with two consumers. A standalone `ohmai` CLI
 
 ## Workspace and architecture
 
-**Start with the [first milestone and agent assignments](cli-start.md).** The workspace contains the shared types, module boundaries and a CLI shell. Session readers, listing and streaming are planned.
+**Start with the [working example and next assignments](cli-start.md).** The CLI reads explicitly supplied directories of Claude status files and Codex rollouts. Live discovery, process checks and streaming are planned.
 
 ```text
 Cargo.toml, Cargo.lock          Rust workspace and shared dependency resolution
@@ -16,12 +16,12 @@ crates/
   ohmai-core/                   Rust library, independent of Swift and the terminal
     src/lib.rs                  public exports
     src/model.rs                Snapshot, Report, Session and evidence types
-    src/claude.rs               Claude status reader (next)
-    src/codex.rs                Codex rollout reader (next)
-    tests/                      reader tests (next)
+    src/claude.rs               Claude status reader
+    src/codex.rs                Codex rollout reader
+    tests/                      reader tests
   ohmai-cli/                    builds the ohmai executable
     src/main.rs                 arguments, process I/O and exit status
-    src/lib.rs                  terminal and JSON rendering (next)
+    src/lib.rs                  terminal and JSON rendering
     tests/cli.rs                executable tests
 App/, Packages/, LidHelper/     existing Swift app, Swift packages and root helper
 Config/, project.yml, scripts/  existing Mac build and release tooling

@@ -4,7 +4,7 @@ A macOS menu bar app that shows your AI coding agents (Claude Code, Codex, pi) a
 
 ## Read first
 
-- For Rust work, read [the architecture and folder map](docs/cli.md) and [first milestone assignments](docs/cli-start.md). Keep the Swift app independently buildable while evaluating the engine.
+- For Rust work, read [the architecture and folder map](docs/cli.md) and [CLI examples and next assignments](docs/cli-start.md). Keep the Swift app independently buildable while evaluating the engine.
 - `docs/design.md` is the source of truth for the shipping Mac app, power policy, lid-closed mode, UI and build order. Flag discrepancies between code and docs.
 - `docs/agent-integrations.md`: how each agent signals busy/idle and where usage data lives, with verified findings and open questions.
 - `docs/updates.md`: no in-app updates, by design; manual updates, the helper's stale-binary restart, version numbers and the release script.

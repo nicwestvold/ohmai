@@ -1,50 +1,30 @@
-# First milestone for the ohmai CLI
+# Session listing and next steps
 
-**Goal:** Given two local directories of sanitized provider files, identify a waiting session among several sessions in the same project. Prove what each row means before reading live data.
+**Implemented on `feat/cli-sessions`** — `ohmai ls` reads explicit local directories. It shows recorded evidence. It does not discover live sessions or check processes yet. See [the architecture](cli.md) and [shared types](../crates/ohmai-core/src/model.rs).
 
-Read [the architecture](cli.md) and [the shared Rust types](../crates/ohmai-core/src/model.rs). The workspace builds today. Only help and version work. The examples below are acceptance criteria for new work.
+## Try the first milestone
 
-## Start here
-
-From the repository root, use stable Rust with the 2024 edition, rustfmt and Clippy. The Mac app build remains separate.
+Use stable Rust with edition 2024 support. Run from the repository root.
 
 ```sh
-cargo run --locked -- --help
-cargo fmt --all --check
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
+fixtures=Packages/OhmaiCore/Tests
+claude_dir="$fixtures/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/sessions"
+codex_dir="$fixtures/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0"
+sample=$(mktemp -d)
+cp "$claude_dir/waiting.json" "$codex_dir/open-turn.jsonl" "$sample/"
+cargo run --locked -- ls --claude-dir "$sample" --codex-dir "$sample"
+cargo run --locked -- ls --claude-dir "$sample" --codex-dir "$sample" --json
 ```
 
-### Coordinator prompt
+Expect a waiting Claude session and an open Codex turn with unknown activity. Both point at the same project. Only the Claude record supplies a PID. Each provider's three fixtures are alternative states of one conversation, so select one file per provider. The [Claude](../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/README.md) and [Codex](../Packages/OhmaiCore/Tests/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0/README.md) fixture notes explain which cases were constructed.
 
-> Read AGENTS.md and docs/cli-start.md. Deliver the fixture-driven listing described here. Use separate worktrees for A, B, and C if working in parallel. Start all three from the same commit. Own the shared types, dependency choices, manifests, lockfile, and final wiring. Agree on JSON and timestamp parsing dependencies before splitting work. Run the acceptance checks below after integration. Report what remains unobservable. Leave the Mac app and real agent data untouched.
+## Contract
 
-For a single agent, do A, then C with one provider, then B and the combined checks. In parallel, C can use synthetic snapshots until both readers land. Each assignment below is a standalone prompt. Keep commits local.
-
-## Contract for the first pass
-
-- Both readers expose `pub fn scan(root: &std::path::Path) -> crate::Report` in their existing modules. The coordinator calls each requested reader once and assembles a `Snapshot` with a single observation time. The CLI presents it. Keep provider JSON parsing inside the reader.
-- Scan only the supplied directory. For the fixture milestone, accept regular files directly inside it with the provider's extension. Skip symlinks. A readable empty directory is complete. A missing or unreadable root is unavailable. Preserve good rows and mark partial on malformed or unreadable matching files. Coverage describes the scan, not the provider's ability to report waits.
-- Preserve the provider's session ID and optional PID separately. Never combine rows solely by working directory. Leave unavailable times unset and liveness unknown during fixture replay. No system process lookups, network, power changes, or user-home fallback.
-- Use the checked-in fixtures in place. Their READMEs distinguish observed records from constructed cases. Use temporary directories or synthetic bytes for edge cases. Do not log input lines, unknown field values, or raw parser errors containing user data.
-
-### A · Claude Code reader
-
-> Read AGENTS.md and the contract in docs/cli-start.md. Implement claude::scan in crates/ohmai-core/src/claude.rs and tests in crates/ohmai-core/tests/claude.rs. Use the three Claude status fixtures. Decode only the session ID, PID, working directory, status and relevant timestamps. Map busy, waiting and idle. An unfamiliar status becomes unknown. Preserve the reported activity start time without inventing a turn outcome. Test missing fields, malformed files, and a sentinel in the name field that must never escape. Leave shared files to the coordinator.
-
-[Claude fixtures](../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/README.md) · [Swift reader](../Packages/OhmaiCore/Sources/OhmaiClaudeAdapter/ClaudeSessionFile.swift)
-
-### B · Codex reader
-
-> Read AGENTS.md and the contract in docs/cli-start.md. Implement codex::scan in crates/ohmai-core/src/codex.rs and tests in crates/ohmai-core/tests/codex.rs. Stream bounded records and extract only metadata and lifecycle fields. Test open, completed and interrupted turns independently. An open turn leaves activity unknown without a stronger signal. An explicit end describes a turn only. Test a truncated last line, an oversized record, and a message containing a fake completion marker. Never infer approval waits. Leave shared files to the coordinator.
-
-[Codex fixtures](../Packages/OhmaiCore/Tests/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0/README.md) · [Swift rollout parser](../Packages/OhmaiCore/Sources/OhmaiCodexAdapter/CodexRollout.swift)
-
-### C · Terminal and JSON output
-
-> Read AGENTS.md and the contract in docs/cli-start.md. In crates/ohmai-cli/src/lib.rs implement pub fn render(snapshot: &ohmai_core::Snapshot, json: bool) -> Result<String, String> with inline tests against synthetic snapshots. Work against the shared model, independent of the readers. Show provider, distinguishable ID, project, provider activity and turn state. Handle ID prefix collisions, escape terminal control characters and make partial coverage visible. Test JSON parsing and deterministic output. Leave main.rs and process tests to the coordinator.
-
-Use the following v1 shape. Times are Unix milliseconds. Use lowercase enum names, null for absent optional fields, and stable provider / session ID / PID order. Keep full IDs in JSON.
+- Supply at least one of `--claude-dir` and `--codex-dir`. Scans read regular files directly in each directory with the matching extension. Each valid file produces one row. Symlink entries and subdirectories are skipped.
+- Claude status files are capped at 64 KiB. Codex records are bounded at 4 MiB per line. A malformed or oversized record discards that file because it could hide a transition. Other files remain visible.
+- Exit 0 indicates complete coverage, including an empty directory. Exit 1 indicates incomplete coverage with results still on stdout. Check each report for `partial` or `unavailable`. Exit 2 indicates a usage error with empty stdout. Diagnostics go to stderr.
+- Coverage refers to the files scanned. Codex rollouts cannot reliably identify approval waits. A completed turn does not establish task success. Liveness is always unknown in replay.
+- JSON v1 uses Unix milliseconds, full provider IDs and null for missing values. Reports and rows sort by provider, session ID and PID. Example with one provider follows.
 
 ```json
 {
@@ -62,19 +42,22 @@ Use the following v1 shape. Times are Unix milliseconds. Use lowercase enum name
 }
 ```
 
-## Integration and acceptance
+## Next milestone — bare `ohmai ls`
 
-The coordinator wires `ls` in [main.rs](../crates/ohmai-cli/src/main.rs) and adds end-to-end tests in [cli.rs](../crates/ohmai-cli/tests/cli.rs). For this first pass require at least one explicit directory. Diagnostics go to stderr. Exit 0 on complete results, 1 on partial or unavailable input with the report still on stdout, 2 for usage errors with empty stdout.
+### Coordinator prompt
+
+> Read AGENTS.md, docs/cli.md and this guide. Start from the feature branch with the explicit-directory listing. Deliver bounded live discovery for bare ohmai ls while preserving the deterministic replay path. Define injectable process and clock interfaces first. Keep tests on synthetic directories, sanitized fixtures and fake process data. Keep the Swift app unchanged. Own shared types, dependencies, manifests and final integration.
+
+Independent assignments after the coordinator establishes the interfaces:
+
+1. **Claude discovery.** Discover numeric per-process status files, check process start time for PID reuse and handle resumed sessions. Preserve waiting observations independently of power timeouts. Compare with the [Swift scanner](../Packages/OhmaiCore/Sources/OhmaiAdapterSupport/StatusRecord.swift).
+2. **Codex discovery.** Find nested rollout files with bounded work. Measure scan cost on a synthetic tree. Report incomplete coverage explicitly when limits are reached. Distinguish missing process evidence, stale open turns and explicit endings. Compare with the [Swift rule](../Packages/OhmaiCore/Sources/OhmaiCodexAdapter/CodexActivity.swift).
+3. **CLI integration.** Distinguish live and recorded evidence, stale signals, unavailable providers and empty scans in the table and JSON. Use synthetic snapshots. Preserve the rule that supplying any explicit directory disables all default discovery.
+
+Check the five-session case, missing roots, process exit and PID reuse before starting [watch and Mac integration](cli.md#evaluate-mac-integration).
 
 ```sh
-fixtures=Packages/OhmaiCore/Tests
-claude_dir="$fixtures/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/sessions"
-codex_dir="$fixtures/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0"
-sample=$(mktemp -d)
-cp "$claude_dir/waiting.json" "$codex_dir/open-turn.jsonl" "$sample/"
-cargo run --locked -- ls --claude-dir "$sample" --codex-dir "$sample" --json
+cargo fmt --all --check
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
-
-The three files per provider are **alternate snapshots of the same session**. Test each in isolation. The command above selects one of each. Expect a waiting Claude row and a Codex row with an open turn and unknown activity, both with unknown process liveness. Add a separate five-session synthetic test with distinct IDs, two sharing a directory, one waiting, one open with old evidence, and one completed. Repeat without `--json`, with a missing root, and with an empty directory. Run the four checks at the top.
-
-**Next milestone:** make bare `ohmai ls` useful. Discover actual provider paths, validate process identity and PID reuse, handle resumes and duplicate observations, bound rollout discovery and measure scan cost. Revisit how to present unknown and stale activity before starting [watch and Mac integration](cli.md#evaluate-mac-integration).
