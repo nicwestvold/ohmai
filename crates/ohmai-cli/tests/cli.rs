@@ -38,10 +38,8 @@ fn listing() -> Command {
 }
 
 #[test]
-fn requires_an_explicit_source_and_rejects_duplicate_flags() {
+fn rejects_missing_values_and_duplicate_flags() {
     for args in [
-        vec![],
-        vec!["--json"],
         vec!["--claude-dir", "--json"],
         vec!["--codex-dir", "one", "--codex-dir", "two"],
     ] {
@@ -122,4 +120,32 @@ fn distinguishes_empty_missing_and_malformed_inputs() {
     assert_eq!(v["reports"][0]["coverage"], "partial");
     assert_eq!(v["reports"][0]["sessions"][0]["id"], "retained");
     assert_eq!(v["reports"][1]["coverage"], "unavailable");
+}
+
+#[test]
+fn default_sources_are_live_and_explicit_paths_are_isolated() {
+    let dir = tempdir().unwrap();
+    let nested = dir.path().join("sessions/2026/12/12");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(
+        nested.join("rollout-example.jsonl"),
+        r#"{"type":"session_meta","payload":{"id":"demo"}}
+{"timestamp":"2001-01-01T00:00:00Z","type":"event_msg","payload":{"type":"task_started"}}"#,
+    )
+    .unwrap();
+    let mut cmd = listing();
+    cmd.env("CLAUDE_CONFIG_DIR", dir.path().join("absent"))
+        .env("CODEX_HOME", dir.path())
+        .arg("--json");
+    let live = cmd.output().unwrap();
+    assert!(live.status.success());
+    let v: Value = serde_json::from_slice(&live.stdout).unwrap();
+    assert_eq!(v["mode"], "live");
+    assert_eq!(v["reports"][0]["coverage"], "absent");
+    assert_eq!(v["reports"][1]["sessions"][0]["freshness"], "stale");
+    assert_eq!(v["reports"][1]["sessions"][0]["turn"], "open");
+    let replay = cmd.arg("--claude-dir").arg(dir.path()).output().unwrap();
+    let v: Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(v["mode"], "replay");
+    assert_eq!(v["reports"].as_array().unwrap().len(), 1);
 }

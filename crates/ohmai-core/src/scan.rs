@@ -20,7 +20,11 @@ pub(crate) fn directory(
         return report;
     };
     report.coverage = Coverage::Complete;
-    for entry in entries {
+    for (index, entry) in entries.enumerate() {
+        if index >= 16384 || report.sessions.len() >= 512 {
+            report.coverage = Coverage::Partial;
+            break;
+        }
         let Ok(entry) = entry else {
             report.coverage = Coverage::Partial;
             continue;
@@ -43,4 +47,67 @@ pub(crate) fn directory(
         }
     }
     report
+}
+
+/// Limit metadata work even in a large archive. Visit newer date directories first.
+pub(crate) fn candidates(
+    root: &Path,
+    report: &mut Report,
+    depth: usize,
+    matches: fn(&Path) -> bool,
+) -> Vec<std::path::PathBuf> {
+    let mut remaining = 16_384;
+    let mut dirs = vec![(root.to_owned(), depth)];
+    let mut files = Vec::new();
+    while let Some((dir, levels)) = dirs.pop() {
+        if dir.is_symlink() {
+            report.coverage = if dir == root {
+                Coverage::Unavailable
+            } else {
+                Coverage::Partial
+            };
+            continue;
+        }
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                report.coverage = if dir != root {
+                    Coverage::Partial
+                } else if e.kind() == std::io::ErrorKind::NotFound {
+                    Coverage::Absent
+                } else {
+                    Coverage::Unavailable
+                };
+                continue;
+            }
+        };
+        let first = dirs.len();
+        for entry in entries {
+            if remaining == 0 {
+                report.coverage = Coverage::Partial;
+                return files;
+            }
+            remaining -= 1;
+            let Ok((path, kind)) = entry.and_then(|e| Ok((e.path(), e.file_type()?))) else {
+                report.coverage = Coverage::Partial;
+                continue;
+            };
+            if kind.is_dir() && depth > 0 {
+                if levels == 0 {
+                    report.coverage = Coverage::Partial;
+                } else {
+                    dirs.push((path, levels - 1));
+                }
+            } else if kind.is_file() && matches(&path) {
+                files.push(path);
+            }
+        }
+        dirs[first..].sort_unstable();
+    }
+    files
+}
+
+/// Bound the retained metadata even for malformed multi-megabyte input fields.
+pub(crate) fn valid_metadata(id: &str, cwd: Option<&Path>) -> bool {
+    !id.trim().is_empty() && id.len() <= 256 && cwd.is_none_or(|p| p.as_os_str().len() <= 4096)
 }

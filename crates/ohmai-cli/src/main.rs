@@ -1,4 +1,4 @@
-use ohmai_core::{Coverage, Snapshot, claude, codex};
+use ohmai_core::{Coverage, Observer, Sources};
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::SystemTime};
 
 const HELP: &str = "ohmai — local coding agent sessions
@@ -6,8 +6,8 @@ const HELP: &str = "ohmai — local coding agent sessions
 Usage: ohmai ls [--claude-dir DIR] [--codex-dir DIR] [--json]
        ohmai --help | --version
 
-Supply at least one directory. Reads only direct .json (Claude) or .jsonl
-(Codex) files. Reports recorded evidence without checking live processes.
+Defaults to local Claude sessions and the last 24h of Codex rollout writes.
+Any directory flag switches to file replay only, without process checks.
 An open Codex turn cannot tell us whether approval is needed.";
 
 #[derive(Default)]
@@ -36,22 +36,38 @@ impl Listing {
             }
             *slot = Some(dir.into());
         }
-        (options.claude.is_some() || options.codex.is_some()).then_some(options)
+        Some(options)
+    }
+
+    fn observer(self) -> Option<Observer> {
+        if self.claude.is_some() || self.codex.is_some() {
+            return Some(Observer::new(Sources::Replay {
+                claude: self.claude,
+                codex: self.codex,
+            }));
+        }
+        let home = env::home_dir()?;
+        let root = |name: &str, default: &str| {
+            env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(default))
+                .join("sessions")
+        };
+        Some(Observer::new(Sources::Live {
+            claude: root("CLAUDE_CONFIG_DIR", ".claude"),
+            codex: root("CODEX_HOME", ".codex"),
+        }))
     }
 
     fn run(self) -> ExitCode {
-        let mut reports = Vec::new();
-        if let Some(root) = self.claude {
-            reports.push(claude::scan(&root));
-        }
-        if let Some(root) = self.codex {
-            reports.push(codex::scan(&root));
-        }
-        let snapshot = Snapshot {
-            observed_at: SystemTime::now(),
-            reports,
+        let json = self.json;
+        let Some(mut observer) = self.observer() else {
+            eprintln!("ohmai: cannot locate home directory");
+            return ExitCode::FAILURE;
         };
-        match ohmai_cli::render(&snapshot, self.json) {
+        let snapshot = observer.snapshot(SystemTime::now());
+        match ohmai_cli::render(&snapshot, json) {
             Ok(text) => println!("{text}"),
             Err(message) => {
                 eprintln!("ohmai: {message}");
@@ -61,9 +77,9 @@ impl Listing {
         if snapshot
             .reports
             .iter()
-            .any(|r| r.coverage != Coverage::Complete)
+            .any(|r| matches!(r.coverage, Coverage::Partial | Coverage::Unavailable))
         {
-            eprintln!("ohmai: incomplete scan. Check the input directories and file formats.");
+            eprintln!("ohmai: incomplete scan. Check source access, file formats and scan limits.");
             ExitCode::FAILURE
         } else {
             ExitCode::SUCCESS
@@ -85,7 +101,7 @@ fn main() -> ExitCode {
             if let Some(options) = Listing::parse(args) {
                 return options.run();
             }
-            eprintln!("Expected --claude-dir DIR or --codex-dir DIR. Try 'ohmai --help'.");
+            eprintln!("Invalid listing arguments. Try 'ohmai --help'.");
             return ExitCode::from(2);
         }
         _ => {

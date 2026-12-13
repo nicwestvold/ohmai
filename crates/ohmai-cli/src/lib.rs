@@ -1,5 +1,5 @@
 //! Human and versioned machine output for the same observation.
-use ohmai_core::{Activity, Coverage, Liveness, Provider, Snapshot, Turn};
+use ohmai_core::{Activity, Coverage, Freshness, Liveness, Mode, Provider, Snapshot, Turn};
 use serde_json::json;
 use std::{fmt::Write, time::SystemTime};
 
@@ -13,6 +13,7 @@ fn provider(value: Provider) -> &'static str {
 fn coverage(value: Coverage) -> &'static str {
     match value {
         Coverage::Complete => "complete",
+        Coverage::Absent => "absent",
         Coverage::Partial => "partial",
         Coverage::Unavailable => "unavailable",
     }
@@ -36,6 +37,29 @@ fn turn(value: Turn) -> &'static str {
     }
 }
 
+fn liveness(value: Liveness) -> &'static str {
+    match value {
+        Liveness::Alive => "alive",
+        Liveness::Exited => "exited",
+        Liveness::Unknown => "unknown",
+    }
+}
+
+fn freshness(value: Freshness) -> &'static str {
+    match value {
+        Freshness::Recent => "recent",
+        Freshness::Stale => "stale",
+        Freshness::Unknown => "unknown",
+    }
+}
+
+fn mode(value: Mode) -> &'static str {
+    match value {
+        Mode::Live => "live",
+        Mode::Replay => "replay",
+    }
+}
+
 fn millis(time: SystemTime) -> i128 {
     match time.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(d) => d.as_millis() as i128,
@@ -44,30 +68,30 @@ fn millis(time: SystemTime) -> i128 {
 }
 
 pub fn render(snapshot: &Snapshot, json: bool) -> Result<String, String> {
-    let mut ordered = snapshot.clone();
-    ordered.reports.sort_by_key(|r| provider(r.provider));
-    for report in &mut ordered.reports {
-        report
-            .sessions
-            .sort_by(|a, b| (&a.id, a.pid).cmp(&(&b.id, b.pid)));
-    }
     if json {
-        machine(&ordered)
+        Ok(machine(snapshot)?.to_string())
     } else {
-        Ok(table(&ordered))
+        Ok(table(snapshot))
     }
 }
 
-fn machine(snapshot: &Snapshot) -> Result<String, String> {
+fn ordered_reports(snapshot: &Snapshot) -> Vec<&ohmai_core::Report> {
+    let mut reports: Vec<_> = snapshot.reports.iter().collect();
+    reports.sort_by_key(|r| provider(r.provider));
+    reports
+}
+
+fn ordered_sessions(report: &ohmai_core::Report) -> Vec<&ohmai_core::Session> {
+    let mut rows: Vec<_> = report.sessions.iter().collect();
+    rows.sort_by(|a, b| (&a.id, a.pid).cmp(&(&b.id, b.pid)));
+    rows
+}
+
+fn machine(snapshot: &Snapshot) -> Result<serde_json::Value, String> {
     let mut reports = Vec::new();
-    for report in &snapshot.reports {
+    for report in ordered_reports(snapshot) {
         let mut sessions = Vec::new();
-        for row in &report.sessions {
-            let liveness = match row.liveness {
-                Liveness::Alive => "alive",
-                Liveness::Exited => "exited",
-                Liveness::Unknown => "unknown",
-            };
+        for row in ordered_sessions(report) {
             let cwd = row
                 .cwd
                 .as_deref()
@@ -75,7 +99,7 @@ fn machine(snapshot: &Snapshot) -> Result<String, String> {
                 .transpose()?;
             sessions.push(json!({
                 "id": row.id, "pid": row.pid, "cwd": cwd,
-                "activity": activity(row.activity), "turn": turn(row.turn), "liveness": liveness,
+                "activity": activity(row.activity), "turn": turn(row.turn), "liveness": liveness(row.liveness), "freshness": freshness(row.freshness(snapshot.observed_at)),
                 "activity_since_ms": row.activity_since.map(millis),
                 "last_evidence_at_ms": row.last_evidence_at.map(millis),
             }));
@@ -86,14 +110,13 @@ fn machine(snapshot: &Snapshot) -> Result<String, String> {
         }));
     }
     Ok(
-        json!({"version": 1, "observed_at_ms": millis(snapshot.observed_at), "reports": reports})
-            .to_string(),
+        json!({"version": 1, "mode": mode(snapshot.mode), "observed_at_ms": millis(snapshot.observed_at), "reports": reports}),
     )
 }
 
 fn table(snapshot: &Snapshot) -> String {
-    let mut output = String::new();
-    for report in &snapshot.reports {
+    let mut output = format!("{} sessions\n", mode(snapshot.mode));
+    for report in ordered_reports(snapshot) {
         let name = provider(report.provider);
         if report.coverage != Coverage::Complete || report.sessions.is_empty() {
             let status = match report.coverage {
@@ -109,12 +132,12 @@ fn table(snapshot: &Snapshot) -> String {
     }
     write!(
         output,
-        "{:<8} {:<9} {:<12} {:<8} {:<36} PROJECT",
-        "PROVIDER", "ACTIVITY", "TURN", "PID", "SESSION"
+        "{:<8} {:<9} {:<12} {:<8} {:<8} {:<8} {:<36} PROJECT",
+        "PROVIDER", "ACTIVITY", "TURN", "PROCESS", "EVIDENCE", "PID", "SESSION"
     )
     .unwrap();
-    for report in &snapshot.reports {
-        for row in &report.sessions {
+    for report in ordered_reports(snapshot) {
+        for row in ordered_sessions(report) {
             let cwd = row
                 .cwd
                 .as_deref()
@@ -124,10 +147,12 @@ fn table(snapshot: &Snapshot) -> String {
             let id = row.id.escape_debug().to_string();
             write!(
                 output,
-                "\n{:<8} {:<9} {:<12} {:<8} {:<36} {}",
+                "\n{:<8} {:<9} {:<12} {:<8} {:<8} {:<8} {:<36} {}",
                 provider(report.provider),
                 activity(row.activity),
                 turn(row.turn),
+                liveness(row.liveness),
+                freshness(row.freshness(snapshot.observed_at)),
                 pid,
                 id,
                 cwd.escape_debug()
@@ -160,6 +185,7 @@ mod tests {
     #[test]
     fn five_sessions_keep_distinct_ids_and_old_evidence() {
         let mut snapshot = Snapshot {
+            mode: Mode::Live,
             observed_at: UNIX_EPOCH + Duration::from_secs(7200),
             reports: vec![
                 Report {
@@ -184,7 +210,7 @@ mod tests {
         let text = render(&snapshot, false).unwrap();
         assert!(text.contains("codex: partial"));
         assert!(!text.contains('\x1b'));
-        assert_eq!(text.lines().count(), 7);
+        assert_eq!(text.lines().count(), 8);
         assert_eq!(text.matches("/same/project").count(), 5);
         let row = text.lines().find(|line| line.contains("waiting")).unwrap();
         assert!(row.contains("identical-prefix-A"));
@@ -193,6 +219,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&data).unwrap();
         let open = &value["reports"][1]["sessions"][1];
         assert_eq!(open["turn"], "open");
+        assert_eq!(open["freshness"], "stale");
         assert_eq!(open["last_evidence_at_ms"], 0);
         assert_eq!(value["observed_at_ms"], 7200000);
         snapshot.reports.reverse();

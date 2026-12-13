@@ -4,10 +4,13 @@
 pub mod claude;
 pub mod codex;
 mod model;
+mod process;
+mod scan;
 
 pub use model::*;
 
 /// Identifies the engine used by a client when comparing observations.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-mod scan;
+mod observer;
+pub use observer::{Observer, Sources};
