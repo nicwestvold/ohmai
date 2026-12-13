@@ -1,14 +1,13 @@
 //! Claude Code per-process status files. Ignore names and other derived content.
-use crate::{Activity, Coverage, Liveness, Provider, Report, Session, Turn, process, scan};
+use crate::{
+    Activity, Liveness, Provider, Report, Session, Turn, process, scan,
+    status::{self, Record, timestamp},
+};
 use serde::Deserialize;
 use std::{
     fs::File,
-    io::Read,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
 };
-
-const MAX_BYTES: u64 = 64 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,24 +24,20 @@ struct Status {
 
 pub fn scan(root: &Path) -> Report {
     scan::directory(root, Provider::Claude, "json", |file, _| {
-        Some(session(read(file)?))
+        Some(read(file)?.session)
     })
 }
 
-fn timestamp(ms: u64) -> Option<SystemTime> {
-    SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms))
-}
-
-fn read(file: File) -> Option<Status> {
-    let mut bytes = Vec::new();
-    if file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()? as u64 > MAX_BYTES {
-        return None;
-    }
-    let record: Status = serde_json::from_slice(&bytes).ok()?;
+fn read(file: File) -> Option<Record> {
+    let record: Status = status::read(file)?;
     if !scan::valid_metadata(&record.session_id, record.cwd.as_deref()) || record.pid == Some(0) {
         return None;
     }
-    Some(record)
+    Some(Record {
+        process_start: record.proc_start.as_deref().and_then(process::start_time),
+        started_at: record.started_at.and_then(timestamp),
+        session: session(record),
+    })
 }
 
 fn session(record: Status) -> Session {
@@ -69,84 +64,15 @@ pub fn discover(root: &Path) -> Report {
     discover_with(root, process::starts)
 }
 
-fn file_pid(path: &Path) -> Option<u32> {
-    let stem = path.file_stem()?.to_str()?;
-    let pid = stem.parse::<i32>().ok()?;
-    (pid > 0 && path.extension()? == "json" && stem == pid.to_string()).then_some(pid as u32)
-}
-
-fn identity(record: &Status, start: SystemTime) -> Liveness {
-    let skew = Duration::from_secs(5);
-    let matches = if let Some(reported) = record.proc_start.as_deref().and_then(process::start_time)
-    {
-        start
-            .duration_since(reported)
-            .or_else(|_| reported.duration_since(start))
-            .unwrap()
-            <= skew
-    } else if let Some(began) = record.started_at.and_then(timestamp) {
-        start.duration_since(began).unwrap_or_default() <= skew
-    } else {
-        return Liveness::Unknown;
-    };
-    if matches {
-        Liveness::Alive
-    } else {
-        Liveness::Exited
-    }
-}
-
 fn discover_with(root: &Path, inspect: impl FnOnce(&[u32]) -> Option<process::Starts>) -> Report {
-    let mut report = Report {
-        provider: Provider::Claude,
-        coverage: Coverage::Complete,
-        sessions: vec![],
-    };
-    let mut files = scan::candidates(root, &mut report, 0, |p| file_pid(p).is_some());
-    if files.is_empty() {
-        return report;
-    }
-    files.sort_unstable();
-    if files.len() > 512 {
-        report.coverage = Coverage::Partial;
-        files.truncate(512);
-    }
-    let pids: Vec<_> = files.iter().map(|p| file_pid(p).unwrap()).collect();
-    let starts = inspect(&pids);
-    if starts.is_none() {
-        report.coverage = Coverage::Partial;
-    }
-    for (path, pid) in files.into_iter().zip(pids) {
-        if starts
-            .as_ref()
-            .is_some_and(|table| !table.contains_key(&pid))
-        {
-            continue;
-        }
-        let Some(record) = File::open(path)
-            .ok()
-            .and_then(read)
-            .filter(|s| s.pid == Some(pid))
-        else {
-            report.coverage = Coverage::Partial;
-            continue;
-        };
-        let live = starts
-            .as_ref()
-            .map_or(Liveness::Unknown, |table| identity(&record, table[&pid]));
-        if live != Liveness::Exited {
-            let mut row = session(record);
-            row.liveness = live;
-            report.sessions.push(row);
-        }
-    }
-    report
+    status::discover(root, Provider::Claude, read, inspect)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use crate::Coverage;
+    use std::{fs, time::Duration};
 
     #[test]
     fn excludes_exited_and_reused_pids_and_retains_a_resumed_wait() {

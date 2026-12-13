@@ -4,8 +4,10 @@
 pub mod claude;
 pub mod codex;
 mod model;
+pub mod pi;
 mod process;
 mod scan;
+mod status;
 
 pub use model::*;
 

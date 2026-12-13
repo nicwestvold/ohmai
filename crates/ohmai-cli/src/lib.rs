@@ -7,6 +7,7 @@ fn provider(value: Provider) -> &'static str {
     match value {
         Provider::Claude => "claude",
         Provider::Codex => "codex",
+        Provider::Pi => "pi",
     }
 }
 

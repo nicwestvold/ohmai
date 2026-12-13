@@ -5,6 +5,7 @@ use std::time::SystemTime;
 pub enum Provider {
     Claude,
     Codex,
+    Pi,
 }
 
 /// Coverage of the requested scan. An unreadable source differs from an empty one.

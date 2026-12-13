@@ -10,11 +10,11 @@ use std::{
 
 const HELP: &str = "ohmai — local coding agent sessions
 
-Usage: ohmai ls [--claude-dir DIR] [--codex-dir DIR] [--json]
-       ohmai watch [--claude-dir DIR] [--codex-dir DIR] [--json]
+Usage: ohmai ls [--claude-dir DIR] [--codex-dir DIR] [--pi-dir DIR] [--json]
+       ohmai watch [--claude-dir DIR] [--codex-dir DIR] [--pi-dir DIR] [--json]
        ohmai --help | --version
 
-Defaults to local Claude sessions and recent Codex rollouts (24h plus live macOS writers).
+Defaults to Claude, Codex (24h plus live macOS writers) and the ohmai Pi extension.
 Any directory flag switches to file replay only, without process checks.
 An open Codex turn cannot tell us whether approval is needed.
 Watch prints changes until Ctrl-C. --json streams versioned NDJSON.";
@@ -23,6 +23,7 @@ Watch prints changes until Ctrl-C. --json streams versioned NDJSON.";
 struct Listing {
     claude: Option<PathBuf>,
     codex: Option<PathBuf>,
+    pi: Option<PathBuf>,
     json: bool,
 }
 
@@ -33,6 +34,7 @@ impl Listing {
             let slot = match flag.to_str()? {
                 "--claude-dir" if options.claude.is_none() => &mut options.claude,
                 "--codex-dir" if options.codex.is_none() => &mut options.codex,
+                "--pi-dir" if options.pi.is_none() => &mut options.pi,
                 "--json" if !options.json => {
                     options.json = true;
                     continue;
@@ -49,10 +51,11 @@ impl Listing {
     }
 
     fn observer(self) -> Option<Observer> {
-        if self.claude.is_some() || self.codex.is_some() {
+        if self.claude.is_some() || self.codex.is_some() || self.pi.is_some() {
             return Some(Observer::new(Sources::Replay {
                 claude: self.claude,
                 codex: self.codex,
+                pi: self.pi,
             }));
         }
         let home = env::home_dir()?;
@@ -66,6 +69,7 @@ impl Listing {
         Some(Observer::new(Sources::Live {
             claude: root("CLAUDE_CONFIG_DIR", ".claude"),
             codex: root("CODEX_HOME", ".codex"),
+            pi: home.join("Library/Application Support/ohmai/pi"),
         }))
     }
 

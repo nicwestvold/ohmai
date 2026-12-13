@@ -63,18 +63,17 @@ fn subscribe(sources: &Sources) -> notify::Result<Notifications> {
         }
     };
     match sources {
-        Sources::Live { claude, codex } => {
+        Sources::Live { claude, codex, pi } => {
             register(claude, RecursiveMode::NonRecursive);
             register(codex, RecursiveMode::Recursive);
+            register(pi, RecursiveMode::NonRecursive);
         }
-        Sources::Replay { claude, codex } => {
-            if let Some(path) = claude {
-                register(path, RecursiveMode::NonRecursive);
-            }
-            if let Some(path) = codex
-                && Some(path) != claude.as_ref()
-            {
-                register(path, RecursiveMode::NonRecursive);
+        Sources::Replay { claude, codex, pi } => {
+            let mut seen = std::collections::HashSet::new();
+            for path in [claude, codex, pi].into_iter().flatten() {
+                if seen.insert(path) {
+                    register(path, RecursiveMode::NonRecursive);
+                }
             }
         }
     }
@@ -189,6 +188,20 @@ impl Watch {
                             || changed.iter().any(|p| p.starts_with(root)) =>
                     {
                         claude::discover(root)
+                    }
+                    (Sources::Live { pi: root, .. }, Provider::Pi)
+                        if (tick
+                            && (!report.sessions.is_empty()
+                                || report.coverage == Coverage::Partial))
+                            || changed.iter().any(|p| p.starts_with(root)) =>
+                    {
+                        crate::pi::discover(root)
+                    }
+                    (Sources::Replay { pi: Some(root), .. }, Provider::Pi)
+                        if !changed.is_empty()
+                            || tick && report.coverage == Coverage::Unavailable =>
+                    {
+                        crate::pi::scan(root)
                     }
                     (Sources::Live { codex: root, .. }, Provider::Codex)
                         if changed.iter().any(|p| p.starts_with(root))

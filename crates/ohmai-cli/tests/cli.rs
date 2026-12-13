@@ -134,7 +134,8 @@ fn default_sources_are_live_and_explicit_paths_are_isolated() {
     )
     .unwrap();
     let mut cmd = listing();
-    cmd.env("CLAUDE_CONFIG_DIR", dir.path().join("absent"))
+    cmd.env("HOME", dir.path())
+        .env("CLAUDE_CONFIG_DIR", dir.path().join("absent"))
         .env("CODEX_HOME", dir.path())
         .arg("--json");
     let live = cmd.output().unwrap();
@@ -215,4 +216,45 @@ fn watch_streams_initial_state_readiness_and_replacements() {
     if let Err(reason) = result {
         std::panic::resume_unwind(reason);
     }
+}
+
+#[test]
+fn pi_replay_is_isolated_and_live_reports_have_stable_order() {
+    let dir = tempdir().unwrap();
+    let pi = dir.path().join("Library/Application Support/ohmai/pi");
+    fs::create_dir_all(&pi).unwrap();
+    let mut cmd = listing();
+    cmd.env("HOME", dir.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .arg("--json");
+    let live = cmd.output().unwrap();
+    assert!(live.status.success());
+    let json: Value = serde_json::from_slice(&live.stdout).unwrap();
+    assert_eq!(
+        json["reports"],
+        serde_json::json!([
+            {"provider":"claude","coverage":"absent","sessions":[]},
+            {"provider":"codex","coverage":"absent","sessions":[]},
+            {"provider":"pi","coverage":"complete","sessions":[]}
+        ])
+    );
+    fs::write(
+        pi.join("123.json"),
+        r#"{"v":1,"pid":123,"status":"waiting","sessionFile":"SECRET"}"#,
+    )
+    .unwrap();
+    let out = cmd.arg("--pi-dir").arg(&pi).output().unwrap();
+    assert!(out.status.success());
+    let replay: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        replay["reports"],
+        serde_json::json!([
+            {"provider":"pi","coverage":"complete","sessions":[{
+                "id":"pid-123","pid":123,"activity":"waiting","activity_since_ms":null,
+                "last_evidence_at_ms":null,"turn":"unknown","liveness":"unknown",
+                "freshness":"unknown","cwd":null
+            }]}
+        ])
+    );
 }
