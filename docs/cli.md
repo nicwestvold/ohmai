@@ -6,7 +6,45 @@ I often have five or more coding agents going at once, sometimes reviewing the s
 
 The plan is a reusable Rust library with two consumers. A standalone `ohmai` CLI should work without the Mac app. The native Swift app should eventually be able to bundle the observer without requiring a separate installation. The [current Mac app](design.md) still uses Swift adapters.
 
-## Starting prompt
+## Workspace and architecture
+
+**Start with the [first milestone and agent assignments](cli-start.md).** The workspace contains the shared types, module boundaries and a CLI shell. Session readers, listing and streaming are planned.
+
+```text
+Cargo.toml, Cargo.lock          Rust workspace and shared dependency resolution
+crates/
+  ohmai-core/                   Rust library, independent of Swift and the terminal
+    src/lib.rs                  public exports
+    src/model.rs                Snapshot, Report, Session and evidence types
+    src/claude.rs               Claude status reader (next)
+    src/codex.rs                Codex rollout reader (next)
+    tests/                      reader tests (next)
+  ohmai-cli/                    builds the ohmai executable
+    src/main.rs                 arguments, process I/O and exit status
+    src/lib.rs                  terminal and JSON rendering (next)
+    tests/cli.rs                executable tests
+App/, Packages/, LidHelper/     existing Swift app, Swift packages and root helper
+Config/, project.yml, scripts/  existing Mac build and release tooling
+```
+
+Run Cargo from the repo root. The Rust binary goes under `target/`. The app stays in place and has no Rust build dependency. Keep one-way dependencies from `ohmai-cli` to `ohmai-core`. Add modules for platform probes and watch support when those capabilities arrive. A separate crate should have a concrete consumer or build requirement.
+
+```text
+Claude status files ─┐
+                     ├─► provider reports ─► snapshot ─► ohmai ls ─► terminal / JSON
+Codex rollouts ──────┘          │
+                               └─► future observer ─► ohmai watch --json
+                                                          │
+                                                   Swift child-process client
+                                                     ├─► session display
+                                                     └─► LeaseBook ─► Policy
+```
+
+The [model](../crates/ohmai-core/src/model.rs) groups sessions by provider so a failed scan remains visible even when another succeeds. Provider plus session ID identifies a conversation. A process is a separate observation and a PID alone cannot establish identity. Keep the time of the scan distinct from the last source evidence and the start of the reported activity. A new scan of an old rollout cannot establish fresh progress.
+
+The CLI owns the public wire format. The future Mac client should launch a bundled executable by absolute path, without relying on a user's shell or a global install. Treat the observer as an unprivileged child separate from the lid helper. A disconnect invalidates the stream and ends lease renewals. Reconnect by replacing stale state with a fresh snapshot.
+
+## Design exercise
 
 > Walk through a day with five concurrent Claude Code and Codex sessions. Two share a working directory, one needs approval, one stopped writing logs, and one finished while I was at lunch. Sketch what a terminal listing could truthfully show. For each field, identify the signal, its limits, and how to test it. Challenge whether an existing tool already solves this. Propose the smallest useful experiment before committing to a daemon or database.
 

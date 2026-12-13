@@ -97,17 +97,16 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 ## Architecture
 
 ```
- Claude hooks (http) ─┐
- Codex rollout files ─┤                ┌─ Policy ── AssertionManager ── IOPMAssertion
- Codex hooks         ─┼─► Adapters ──► │                           └── LidHelper (XPC, root)
- pi extension        ─┤   (normalize)  ├─ SessionRegistry + Leases
- statusline tee      ─┘                └─ Ledger (SQLite) ── Metrics UI
- transcripts (FSEvents) ──────────────►┘
+ Claude status files ─┐
+ Codex rollout files ─┼─► Adapters ─► LeaseBook ─┬─► Session display
+ pi status files ─────┘                          └─► Policy ─┬─► AssertionManager
+                                                             └─► LidSession (XPC)
+ Transcripts ─► UsageImporter ─► Ledger (SQLite) ─► Usage display
 ```
 
 **Parts:**
 - **App:** SwiftUI `MenuBarExtra`, `LSUIElement` (menu bar only, no Dock icon), macOS 26+.
-- **Ingest:** a localhost HTTP listener for Claude `http` hooks, plus an `ohmai` CLI for `command` hooks, the statusline tee and the pi extension. Everything converges on a single event type.
+- **Ingest:** Claude and pi use per-process status files. Codex uses rollout events. The adapters send activity events to `AppModel`, which updates `LeaseBook`. The [Rust CLI](cli.md) is a separate experiment.
 - **Watchers:** FSEvents over the transcript and rollout directories. Imports are incremental: store a byte offset per file and never re-read from the start.
 - **Distribution:** built for personal use first, possibly open-sourced later. It can't use the App Store sandbox, because it reads `~/.claude`, `~/.codex` and `~/.pi`.
   - **Signing:** the user's existing paid Developer ID account. Register app IDs for the app and the lid helper, and sign with Developer ID Application + notarization from day one, so builds behave like release builds (helper approval, Gatekeeper).

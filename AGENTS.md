@@ -4,8 +4,8 @@ A macOS menu bar app that shows your AI coding agents (Claude Code, Codex, pi) a
 
 ## Read first
 
-- For the planned Rust observation engine and `ohmai` CLI, start with [docs/cli.md](docs/cli.md). It includes a starting prompt and a staged plan for testing integration with the Mac app. Keep the Swift app independently buildable while evaluating the engine.
-- `docs/design.md`: v1 scope, domain terms, architecture, power policy, lid-closed mode, UI, icon, build order. **This is the source of truth.** If code and doc disagree, raise it; don't silently diverge.
+- For Rust work, read [the architecture and folder map](docs/cli.md) and [first milestone assignments](docs/cli-start.md). Keep the Swift app independently buildable while evaluating the engine.
+- `docs/design.md` is the source of truth for the shipping Mac app, power policy, lid-closed mode, UI and build order. Flag discrepancies between code and docs.
 - `docs/agent-integrations.md`: how each agent signals busy/idle and where usage data lives, with verified findings and open questions.
 - `docs/updates.md`: no in-app updates, by design; manual updates, the helper's stale-binary restart, version numbers and the release script.
 
@@ -13,6 +13,7 @@ When a decision changes, update the relevant doc in the same change.
 
 ## Stack
 
+- Rust 2024 workspace at the repo root. `crates/ohmai-core` owns observation and `crates/ohmai-cli` builds the `ohmai` binary. Check with `cargo fmt --all --check`, `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 - Swift 6 (strict concurrency), SwiftUI `MenuBarExtra`, `LSUIElement` (no Dock icon)
 - macOS 26+, Xcode 27
 - Not sandboxed (it reads `~/.claude`, `~/.codex`, `~/.pi`). Hardened runtime on.
@@ -29,7 +30,7 @@ When a decision changes, update the relevant doc in the same change.
 
 **Never hard-code the team ID in Swift.** It lives in an `.xcconfig` (`OHMAI_TEAM_ID`) and reaches code via Info.plist, so someone building from source can use their own. The lid helper's XPC caller check builds its code-signing requirement from that value.
 
-## Architecture
+## Mac app architecture
 
 The domain terms are in `docs/design.md`. Use them in type names.
 
@@ -52,7 +53,7 @@ Main components:
 ### Privacy
 - ohmai reads transcripts that contain the user's code and prompts. Parsing code extracts **only** usage numbers and session metadata (agent, model, project path, timestamps, token counts).
 - Never store, log or display message content.
-- Keep all transcript parsing in one module whose public API returns only usage records.
+- Keep Swift usage transcript parsing in `OhmaiTranscripts`. Rust readers expose only allowlisted observation metadata. Test with synthetic or sanitized files and never use real agent directories as test inputs.
 - **No network calls. At all.** ohmai makes no network requests, and has no in-app updater (see `docs/updates.md`). Don't add analytics, crash reporting, remote price fetching, or update checks.
 
 ### Keeping the Mac awake safely
@@ -108,4 +109,4 @@ Main components:
 ## Conventions
 
 - Commits: follow the global rules (conventional, atomic, one line, no attribution trailers).
-- Build order is in `docs/design.md`. Work one step at a time, and keep each step shippable.
+- Follow the build order for the component you are changing. Work one step at a time, and keep each step shippable.

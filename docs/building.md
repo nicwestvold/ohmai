@@ -1,6 +1,12 @@
 # Building from source
 
-Needs Xcode 27 and [mise](https://mise.jdx.dev), which installs the pinned tools (XcodeGen, gh):
+## Rust CLI
+
+Use stable Rust with edition 2024 support, rustfmt and Clippy. From the repo root, run `cargo run --locked -- --help` and `cargo test --workspace --locked`. See [the first milestone](cli-start.md) for the full checks and implementation assignments. Xcode is unnecessary for the CLI.
+
+## Mac app
+
+The Mac app builds independently with Xcode 27 and [mise](https://mise.jdx.dev), which installs the pinned tools (XcodeGen, gh):
 
 ```sh
 mise install          # once: pinned tools from mise.toml
