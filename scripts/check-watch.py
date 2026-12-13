@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import statistics
 import subprocess
 import tempfile
 import time
@@ -21,7 +22,8 @@ def sample(pid, label):
     )
     count = sum(s.startswith("f") and s[1:].isdigit() for s in fds.splitlines())
     print(f"{label}: {usage[0]} KiB RSS, {usage[1]} CPU time, {count} descriptors", flush=True)
-    return int(usage[0]), count
+    minutes, seconds = usage[1].split(":")
+    return int(usage[0]), count, int(minutes) * 60 + float(seconds)
 
 
 def exercise(root, batches, leaks, soak_seconds):
@@ -43,14 +45,18 @@ def exercise(root, batches, leaks, soak_seconds):
 
     def listing(expected_exit):
         result = subprocess.run([BINARY, "ls", "--json"], env=env, stdout=subprocess.PIPE,
-                                timeout=12)
+                                stderr=subprocess.PIPE, timeout=12)
         assert result.returncode == expected_exit, result.returncode
         return json.loads(result.stdout)["reports"][1]
 
-    start = time.monotonic()
-    report = listing(1)
-    assert report["coverage"] == "partial" and report["sessions"][0]["turn"] == "open"
-    print(f"80 MiB cold listing: {(time.monotonic() - start) * 1000:.1f} ms", flush=True)
+    timings = []
+    for _ in range(5):
+        start = time.monotonic()
+        report = listing(1)
+        timings.append(1000 * (time.monotonic() - start))
+        assert report["coverage"] == "partial" and report["sessions"][0]["turn"] == "open"
+    print(f"80 MiB listing, first {timings[0]:.1f} ms, median {statistics.median(timings):.1f} ms",
+          flush=True)
     child = subprocess.Popen([BINARY, "watch", "--json"], env=env, stdout=subprocess.PIPE, bufsize=0)
     seq = 0
 
@@ -78,9 +84,14 @@ def exercise(root, batches, leaks, soak_seconds):
         ready = read()
         print("Monitor:", ready["monitor"], flush=True)
         assert ready["event"] == "ready"
-        sample(child.pid, "Start")
-        assert read()["event"] == "heartbeat"
-        sample(child.pid, "Idle")
+        _, _, cpu_start = sample(child.pid, "Start")
+        started = time.monotonic()
+        # ps reports hundredths of a second. Average across a full reconciliation.
+        for _ in range(12):
+            assert read()["event"] == "heartbeat"
+        _, _, cpu_idle = sample(child.pid, "Idle")
+        elapsed = time.monotonic() - started
+        print(f"Idle CPU over {elapsed:.1f}s: {(cpu_idle - cpu_start)*100 / elapsed:.3f}%", flush=True)
         with source.open("a") as f:
             f.write('{"type":"event_msg","payload":{"type":"task_complete","turn_id":"big"}}\n')
         until(lambda r: r[1]["sessions"][0]["turn"] == "completed")
@@ -133,7 +144,9 @@ def exercise(root, batches, leaks, soak_seconds):
             f.write('{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"held"}}\n')
         until(lambda r: r[1]["sessions"][0]["turn"] == "interrupted")
         print("Writer exit detected without a rollout write", flush=True)
+        latency = []
         for i in range(batches):
+            started = time.monotonic()
             kind, expected = ("task_complete", "completed") if i % 2 else ("task_started", "open")
             with source.open("a") as f:
                 for _ in range(100):
@@ -141,11 +154,15 @@ def exercise(root, batches, leaks, soak_seconds):
                 payload = {"type": kind, "turn_id": str(i // 2)}
                 f.write(json.dumps({"type": "event_msg", "payload": payload}) + "\n")
             until(lambda r: r[1]["sessions"] and r[1]["sessions"][0]["turn"] == expected)
+            latency.append((time.monotonic() - started) * 1000)
             if (i + 1) % 10 == 0:
                 sample(child.pid, f"Batch {i + 1}")
+        if latency:
+            print(f"Batch latency, median {statistics.median(latency):.1f} ms, "
+                  f"maximum {max(latency):.1f} ms", flush=True)
         if soak_seconds:
             # One continuing process, mostly idle with periodic writes and minute reconciliations.
-            baseline, descriptors = sample(child.pid, "Soak baseline")
+            baseline, descriptors, _ = sample(child.pid, "Soak baseline")
             peak = baseline
             started = time.monotonic()
             deadline = started + soak_seconds
@@ -162,7 +179,7 @@ def exercise(root, batches, leaks, soak_seconds):
                 until(lambda r: r[1]["sessions"][0]["turn"] == expected)
                 cycle += 1
                 if cycle == 1 or cycle % 10 == 0 or time.monotonic() >= deadline:
-                    rss, count = sample(child.pid, f"Soak {elapsed}s")
+                    rss, count, _ = sample(child.pid, f"Soak {elapsed}s")
                     peak = max(peak, rss)
                     if count > descriptors + 2:
                         raise RuntimeError("Descriptor growth during soak")
