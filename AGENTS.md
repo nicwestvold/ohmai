@@ -4,6 +4,7 @@ A macOS menu bar app that shows your AI coding agents (Claude Code, Codex, pi) a
 
 ## Read first
 
+- For the planned Rust observation engine and `ohmai` CLI, start with [docs/cli.md](docs/cli.md). It includes a starting prompt and a staged plan for testing integration with the Mac app. Keep the Swift app independently buildable while evaluating the engine.
 - `docs/design.md`: v1 scope, domain terms, architecture, power policy, lid-closed mode, UI, icon, build order. **This is the source of truth.** If code and doc disagree, raise it; don't silently diverge.
 - `docs/agent-integrations.md`: how each agent signals busy/idle and where usage data lives, with verified findings and open questions.
 - `docs/updates.md`: no in-app updates, by design; manual updates, the helper's stale-binary restart, version numbers and the release script.
