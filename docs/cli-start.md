@@ -1,6 +1,17 @@
 # Using the ohmai CLI
 
-Build from the repo root with stable Rust (edition 2024). No app install or daemon is required.
+The CLI beta runs independently of the Mac app. Install or update from the repository root using stable Rust (edition 2024). Make sure `~/.local/bin` is on your shell's PATH.
+
+```sh
+cargo install --path crates/ohmai-cli --locked --root "$HOME/.local"
+ohmai --version
+ohmai ls
+ohmai watch --codex-server
+```
+
+Run `ohmai watch` for files only. Add `--json` to either command for machine output. Stop watch with Ctrl-C. To remove this installation, use `cargo uninstall --root "$HOME/.local" ohmai-cli`. Installing the CLI never adds a background service or changes any agent settings.
+
+To try the build without installing it, run the following from the repository root.
 
 ```sh
 cargo build --release --locked
@@ -40,7 +51,7 @@ Expect an idle heartbeat about every five seconds. Treat EOF, a sequence gap, un
 
 ## Replay without touching live data
 
-Either directory flag switches both commands to replay. Only supplied paths are read, with no process checks or home-directory fallback. Direct regular files with the matching extension each produce a row. Missing explicit roots are unavailable. Symlink entries are skipped.
+Any of `--claude-dir`, `--codex-dir` or `--pi-dir` switches both commands to replay. Use separate directories for Claude and Pi JSON files. Only supplied paths are read, with no process checks or home-directory fallback. Direct regular files with the matching extension each produce a row. Missing explicit roots are unavailable. Symlink entries are skipped.
 
 ```sh
 fixtures=Packages/OhmaiCore/Tests
@@ -52,6 +63,23 @@ target/release/ohmai watch --claude-dir "$sample" --codex-dir "$sample" --json
 ```
 
 Expect a waiting Claude session and an open Codex turn with unknown activity. The [Claude](../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/README.md) and [Codex](../Packages/OhmaiCore/Tests/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0/README.md) fixture sets each represent alternate states of one conversation.
+
+## JSON v1 contract
+
+Use stdout for machine data and stderr for diagnostics. The human table is for interactive use. Consumers should ignore additional fields and providers, and reject unsupported versions. Removing a field or changing its meaning requires a new wire version. The CLI software version is independent of this contract.
+
+Reports sort by provider name, then sessions by full ID and numeric PID within a report, with missing PIDs first. Ties have no defined order. Identify a conversation by provider and ID. The same conversation may have multiple processes and a PID alone is never a durable identity.
+
+| Session field | Interpretation |
+|---|---|
+| `id`, `cwd`, `pid` | Provider session ID, optional project path and optional process ID |
+| `activity` | `working`, `waiting`, `idle` or `unknown` |
+| `turn` | `open`, `completed`, `interrupted` or `unknown` |
+| `liveness` | `alive`, `unknown` or `exited`. Live discovery omits confirmed exited status-file processes. |
+| `freshness` | `recent`, `stale` or `unknown`, based on provider evidence |
+| `activity_since_ms`, `last_evidence_at_ms` | Optional provider activity start and most recent recorded evidence. A live wait can have no timestamp. |
+
+Exit codes apply to both commands. Invalid usage returns 2 and execution errors return 1. A partial or unavailable report causes `ls` to return 1 after emitting the snapshot. Watch continues and exposes coverage in the stream. An orderly close of the output pipe returns 0.
 
 JSON v1 carries `mode` (live or replay), `observed_at_ms` and a list of provider reports. Session IDs are full, times are Unix milliseconds, and unavailable optional values are null. An example with one replay source follows.
 
@@ -88,10 +116,16 @@ cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --release --locked
 python3 scripts/check-watch.py --batches 100 --leaks
+# Exercise the bundled Pi extension with synthetic events using Node 24
+python3 scripts/check-pi.py
+# Test both wait flags and server reconnection using a disposable Codex server
+uv run --offline scripts/probe-codex.py --server-only
 # Optional eight-hour run
 python3 -u scripts/check-watch.py --batches 100 --soak-seconds 28800 --leaks
 ```
 
-## Next assignment
+## Beta evaluation
 
-> Compare Rust and Swift observation with sanitized fixtures. Add pi coverage before switching the shipping app. Keep the Swift app independently buildable and follow [the integration plan](cli.md#evaluate-mac-integration). Measure combined memory, idle wakeups and recovery before enabling any integration by default.
+For typical local workloads, aim for steady RSS below 15 MiB, idle CPU below 0.1%, median listing below 100 ms and typical native updates within 500 ms. The five-second tick targets missed writes to cached files. New files can require a full reconciliation. These are measurement targets, not timing guarantees. The soak measures the CLI process alone and uses synthetic data. For a 24-hour run pass `--soak-seconds 86400`. Check the final samples, leak checker visibility and clean shutdown before drawing conclusions.
+
+During daily use, compare agent state with the table, especially after a resume, an approval, sleep and wake, or an agent crash. Record the CLI and agent versions, transitions and timing. Avoid collecting raw transcripts, prompt text, or unredacted project paths. Desktop Codex wait coverage, sustained resource use and everyday accuracy still need validation. Keep the Swift app independently buildable during [integration evaluation](cli.md#evaluate-mac-integration).

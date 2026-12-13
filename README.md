@@ -36,6 +36,10 @@
 
 Download the disk image from [Releases](https://github.com/nicwestvold/ohmai/releases/latest), drag ohmai to Applications, and open it. Claude Code and Codex work with no setup; for pi, install the extension from Settings → Agents.
 
+## CLI beta
+
+[Install the standalone CLI from source](docs/cli-start.md) to list local sessions with `ohmai ls` or follow them with `ohmai watch`. Both commands support JSON output. The CLI runs in the foreground, independently of the menu bar app.
+
 ## Learn more
 
 - [Install, update and uninstall](docs/install.md), plus privacy details and how each agent is read

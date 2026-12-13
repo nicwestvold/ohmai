@@ -3,7 +3,7 @@ members = ["crates/ohmai-core", "crates/ohmai-cli"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0-dev"
+version = "0.1.0-beta.1"
 edition = "2024"
 license = "MIT"
 publish = false

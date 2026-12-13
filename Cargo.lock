@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "ohmai-cli"
-version = "0.1.0-dev"
+version = "0.1.0-beta.1"
 dependencies = [
  "ohmai-core",
  "serde_json",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "ohmai-core"
-version = "0.1.0-dev"
+version = "0.1.0-beta.1"
 dependencies = [
  "humantime",
  "libc",

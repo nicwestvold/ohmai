@@ -8,7 +8,7 @@ The plan is a reusable Rust library with two consumers. A standalone `ohmai` CLI
 
 ## Workspace and architecture
 
-**Start with the [working example and next assignments](cli-start.md).** The CLI lists and watches local Claude Code sessions, recent Codex rollouts and Pi extension sessions. Explicit directories select isolated replay. The [Codex app-server experiment](codex-app-server.md) documents the optional signal for approval and input waits.
+**Start with the [installation and beta evaluation guide](cli-start.md).** The CLI lists and watches local Claude Code sessions, recent Codex rollouts and Pi extension sessions. Explicit directories select isolated replay. The [Codex app-server experiment](codex-app-server.md) documents the optional signal for approval and input waits.
 
 ```text
 Cargo.toml, Cargo.lock          Rust workspace and shared dependency resolution
