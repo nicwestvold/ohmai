@@ -4,6 +4,7 @@
 ohmai.xcodeproj/
 
 # Build output
+/target/
 build/
 DerivedData/
 .build/

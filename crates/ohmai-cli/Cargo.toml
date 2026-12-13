@@ -1,0 +1,13 @@
+[package]
+name = "ohmai-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ohmai"
+path = "src/main.rs"
+
+[dependencies]
+ohmai-core = { path = "../ohmai-core" }
