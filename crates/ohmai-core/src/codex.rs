@@ -10,6 +10,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+#[cfg(target_os = "macos")]
+mod writers;
+
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -187,6 +190,8 @@ const BYTE_BUDGET: u64 = 64 * 1024 * 1024;
 pub(crate) struct Reader {
     // Keep discovery gaps separate from a transient short write on a known file.
     partial_scan: bool,
+    #[cfg(target_os = "macos")]
+    writers: Option<writers::Writers>,
     files: HashMap<PathBuf, (FileInfo, Rollout)>,
 }
 
@@ -202,6 +207,14 @@ fn same_file(_: &FileInfo, _: &FileInfo) -> bool {
 }
 
 impl Reader {
+    // Keep one bounded process sample across notifications between health checks.
+    pub(crate) fn invalidate_writers(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.writers = None;
+        }
+    }
+
     pub(crate) fn discover(&mut self, root: &Path, now: SystemTime) -> Report {
         let mut report = Report {
             provider: Provider::Codex,
@@ -245,6 +258,26 @@ impl Reader {
         self.summarize(report)
     }
 
+    /// Some native notifications arrive only after a long-lived writer closes.
+    /// Check just the cached files on a health tick, without opening unchanged ones.
+    pub(crate) fn check_cached(&self, changed: &mut Vec<PathBuf>) {
+        for (path, (previous, _)) in &self.files {
+            if path.symlink_metadata().is_ok_and(|info| {
+                info.is_file()
+                    && (!cfg!(unix) || same_file(previous, &info))
+                    && previous.len() == info.len()
+                    && previous
+                        .modified()
+                        .is_ok_and(|t| Some(t) == info.modified().ok())
+            }) {
+                continue;
+            }
+            if !changed.contains(path) {
+                changed.push(path.clone());
+            }
+        }
+    }
+
     /// The common append case needs no archive walk. Discovery handles additions,
     /// deletions and notifications outside the known file set.
     pub(crate) fn refresh(&mut self, root: &Path, now: SystemTime, paths: &[PathBuf]) -> Report {
@@ -281,7 +314,7 @@ impl Reader {
         self.summarize(report)
     }
 
-    fn summarize(&self, mut report: Report) -> Report {
+    fn summarize(&mut self, mut report: Report) -> Report {
         let mut latest = std::collections::BTreeMap::new();
         for (path, (info, state)) in &self.files {
             let Some(meta) = &state.metadata else {
@@ -291,15 +324,37 @@ impl Reader {
                 report.coverage = Coverage::Partial;
             }
             let key = (state.last_evidence_at, info.modified().ok(), path);
-            let (best, source) = latest.entry(&meta.id).or_insert((key, state));
-            if key > *best {
-                *best = key;
-                *source = state;
+            let best = latest.entry(&meta.id).or_insert((key, state, info));
+            if key > best.0 {
+                *best = (key, state, info);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if self.writers.is_none() {
+            let mut open = latest
+                .values()
+                .filter_map(|(_, state, info)| (state.turn == Some(Turn::Open)).then_some(*info))
+                .peekable();
+            if open.peek().is_some() {
+                self.writers = Some(writers::Writers::scan(open));
             }
         }
         report.sessions = latest
             .into_values()
-            .filter_map(|(_, state)| state.session())
+            .filter_map(|(_, state, _info)| {
+                let session = state.session()?;
+                #[cfg(target_os = "macos")]
+                if session.turn == Turn::Open
+                    && let Some(pid) = self.writers.as_ref().and_then(|w| w.get(_info))
+                {
+                    return Some(Session {
+                        pid: Some(pid),
+                        liveness: Liveness::Alive,
+                        ..session
+                    });
+                }
+                Some(session)
+            })
             .collect();
         report
     }
@@ -336,6 +391,28 @@ mod tests {
     const OPEN: &str = r#"{"type":"session_meta","payload":{"id":"a"}}
 {"type":"event_msg","payload":{"type":"task_started"}}
 "#;
+
+    #[test]
+    fn catch_missed_writes_without_a_notification_or_archive_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout-a.jsonl");
+        fs::write(&path, OPEN).unwrap();
+        let mut reader = Reader::default();
+        let now = SystemTime::now();
+        reader.discover(dir.path(), now);
+        let mut changed = Vec::new();
+        reader.check_cached(&mut changed);
+        assert!(changed.is_empty());
+        let mut writer = File::options().append(true).open(&path).unwrap();
+        writer
+            .write_all(br#"{"type":"event_msg","payload":{"type":"turn_aborted"}}"#)
+            .unwrap();
+        reader.check_cached(&mut changed);
+        reader.check_cached(&mut changed);
+        assert_eq!(changed, [path]);
+        let report = reader.refresh(dir.path(), now, &changed);
+        assert_eq!(report.sessions[0].turn, Turn::Interrupted);
+    }
 
     #[test]
     fn retry_only_the_unfinished_record_and_recover_coverage() {

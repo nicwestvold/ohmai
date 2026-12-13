@@ -148,6 +148,7 @@ impl Watch {
         let tick = self.tick.elapsed() >= TICK;
         if tick {
             self.tick = Instant::now();
+            self.observer.codex.invalidate_writers();
         }
         let now = SystemTime::now();
         let reconcile = self.reconcile.elapsed() >= RECONCILE;
@@ -176,6 +177,9 @@ impl Watch {
             updated |= next.reports != self.current.reports;
             self.current = next;
         } else {
+            if tick && matches!(self.observer.sources, Sources::Live { .. }) {
+                self.observer.codex.check_cached(&mut changed);
+            }
             for report in &mut self.current.reports {
                 let next = match (&self.observer.sources, report.provider) {
                     (Sources::Live { claude: root, .. }, Provider::Claude)
@@ -187,7 +191,10 @@ impl Watch {
                         claude::discover(root)
                     }
                     (Sources::Live { codex: root, .. }, Provider::Codex)
-                        if changed.iter().any(|p| p.starts_with(root)) =>
+                        if changed.iter().any(|p| p.starts_with(root))
+                            || cfg!(target_os = "macos")
+                                && tick
+                                && report.sessions.iter().any(|s| s.turn == crate::Turn::Open) =>
                     {
                         self.observer.codex.refresh(root, now, &changed)
                     }

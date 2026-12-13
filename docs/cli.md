@@ -22,6 +22,7 @@ crates/
     src/watch.rs                notification coalescing and reconciliation
     src/claude.rs               Claude status reader
     src/codex.rs                Codex rollout reader
+    src/codex/writers.rs        macOS writable rollout descriptor checks
     tests/                      reader tests
   ohmai-cli/                    builds the ohmai executable
     src/main.rs                 arguments, process I/O and exit status

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import subprocess
 import tempfile
 import time
@@ -85,6 +86,27 @@ def exercise(root, batches, leaks):
             f.write('arted","turn_id":"split"}}\n')
             f.write('{"type":"event_msg","payload":{"type":"task_complete","turn_id":"split"}}\n')
         until(lambda r: r[1]["coverage"] == "complete" and r[1]["sessions"][0]["turn"] == "completed")
+        # A synthetic process named codex holds an append handle, then exits
+        # without writing a terminal event. The next health check must clear its PID.
+        writer = root / "codex"
+        shutil.copy(BINARY, writer)
+        command = [writer, "watch", "--claude-dir", claude, "--json"]
+        with source.open("a") as output, subprocess.Popen(
+            command, pass_fds=[output.fileno()], env=env, stdout=subprocess.DEVNULL
+        ) as agent:
+            try:
+                output.write('{"type":"event_msg","payload":{"type":"task_started","turn_id":"held"}}\n')
+                output.flush()
+                until(lambda r: r[1]["sessions"][0]["pid"] == agent.pid)
+            finally:
+                agent.terminate()
+        until(lambda r: r[1]["sessions"][0]["turn"] == "open"
+              and r[1]["sessions"][0]["liveness"] == "unknown"
+              and r[1]["sessions"][0]["pid"] is None)
+        with source.open("a") as f:
+            f.write('{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"held"}}\n')
+        until(lambda r: r[1]["sessions"][0]["turn"] == "interrupted")
+        print("Writer exit detected without a rollout write", flush=True)
         for i in range(batches):
             kind, expected = ("task_complete", "completed") if i % 2 else ("task_started", "open")
             with source.open("a") as f:

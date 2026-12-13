@@ -38,6 +38,7 @@ impl Observer {
     }
 
     pub fn snapshot(&mut self, now: SystemTime) -> Snapshot {
+        self.codex.invalidate_writers();
         let (mode, reports) = match &self.sources {
             Sources::Live { claude, codex } => (
                 Mode::Live,
