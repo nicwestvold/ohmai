@@ -48,10 +48,11 @@ fn ignores_messages_and_preserves_outer_turn() {
 }
 
 #[test]
-fn truncated_or_oversized_records_cannot_report_an_outdated_turn() {
+fn malformed_or_oversized_records_exclude_the_file() {
     let dir = tempdir().unwrap();
     for suffix in [
-        r#"{"type":"event_msg""#.to_owned(),
+        r#"{"type":!}"#.to_owned(),
+        "{\n".to_owned(),
         format!(
             r#"{{"type":"response_item","payload":"{}"}}"#,
             "x".repeat(4 * 1024 * 1024)
@@ -61,5 +62,63 @@ fn truncated_or_oversized_records_cannot_report_an_outdated_turn() {
         let report = codex::scan(dir.path());
         assert_eq!(report.coverage, Coverage::Partial);
         assert!(report.sessions.is_empty());
+    }
+}
+
+#[test]
+fn partial_tail_keeps_only_complete_evidence() {
+    let dir = tempdir().unwrap();
+    let suffix = r#"{"type":"event_msg","payload":{"type":"task_complete","text":"SECRET"#;
+    fs::write(dir.path().join("one.jsonl"), format!("{OPEN}{suffix}")).unwrap();
+    let report = codex::scan(dir.path());
+    assert_eq!(report.coverage, Coverage::Partial);
+    assert_eq!(report.sessions[0].turn, Turn::Open);
+    assert!(!format!("{report:?}").contains("SECRET"));
+}
+
+#[test]
+fn duplicate_starts_and_late_ends_do_not_corrupt_nested_turns() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("one.jsonl");
+    let mut data = String::from("{\"type\":\"session_meta\",\"payload\":{\"id\":\"demo\"}}\n");
+    for (payload, expected) in [
+        (
+            r#"{"type":"task_started","turn_attribution":{"turn_id":"a"}}"#,
+            Turn::Open,
+        ),
+        (r#"{"type":"task_started","turn_id":"a"}"#, Turn::Open),
+        (
+            r#"{"type":"task_started","turn_id":"b","root_turn_id":"a"}"#,
+            Turn::Open,
+        ),
+        (r#"{"type":"turn_aborted","turn_id":"b"}"#, Turn::Open),
+        (
+            r#"{"type":"task_complete","turn_id":"b","root_turn_id":"a"}"#,
+            Turn::Open,
+        ),
+        (
+            r#"{"type":"task_complete","root_turn_id":"a"}"#,
+            Turn::Completed,
+        ),
+        (r#"{"type":"task_started","turn_id":"c"}"#, Turn::Open),
+        (r#"{"type":"task_complete","turn_id":"a"}"#, Turn::Open),
+        (
+            r#"{"type":"turn_aborted","turn_id":"c"}"#,
+            Turn::Interrupted,
+        ),
+        (
+            r#"{"type":"task_complete","turn_id":"c"}"#,
+            Turn::Interrupted,
+        ),
+    ] {
+        data.push_str(&format!(
+            "{{\"type\":\"event_msg\",\"payload\":{payload}}}\n"
+        ));
+        fs::write(&path, &data).unwrap();
+        assert_eq!(
+            codex::scan(dir.path()).sessions[0].turn,
+            expected,
+            "{payload}"
+        );
     }
 }

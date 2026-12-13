@@ -6,7 +6,7 @@ pub(crate) fn directory(
     root: &Path,
     provider: Provider,
     extension: &str,
-    read: fn(fs::File) -> Option<Session>,
+    read: fn(fs::File, &mut Coverage) -> Option<Session>,
 ) -> Report {
     let mut report = Report {
         provider,
@@ -41,7 +41,10 @@ pub(crate) fn directory(
             }
             _ => {}
         }
-        match fs::File::open(path).ok().and_then(read) {
+        match fs::File::open(path)
+            .ok()
+            .and_then(|file| read(file, &mut report.coverage))
+        {
             Some(session) => report.sessions.push(session),
             None => report.coverage = Coverage::Partial,
         }

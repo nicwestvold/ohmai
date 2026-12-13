@@ -187,12 +187,9 @@ impl Watch {
                         claude::discover(root)
                     }
                     (Sources::Live { codex: root, .. }, Provider::Codex)
-                        if changed.iter().any(|p| p.starts_with(root))
-                            || tick && report.coverage == Coverage::Partial =>
+                        if changed.iter().any(|p| p.starts_with(root)) =>
                     {
-                        self.observer
-                            .codex
-                            .refresh(root, now, &changed, report.coverage)
+                        self.observer.codex.refresh(root, now, &changed)
                     }
                     (
                         Sources::Replay {

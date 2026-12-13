@@ -24,7 +24,7 @@ struct Status {
 }
 
 pub fn scan(root: &Path) -> Report {
-    scan::directory(root, Provider::Claude, "json", |file| {
+    scan::directory(root, Provider::Claude, "json", |file, _| {
         Some(session(read(file)?))
     })
 }

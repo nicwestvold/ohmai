@@ -77,12 +77,21 @@ def exercise(root, batches, leaks):
                 agent.terminate()
         until(lambda r: not r[0]["sessions"] and r[0]["coverage"] == "complete")
         status.unlink()
+        # Force a notification between two parts of a single lifecycle record.
+        with source.open("a") as f:
+            f.write('{"type":"event_msg","payload":{"type":"task_st')
+        until(lambda r: r[1]["coverage"] == "partial" and r[1]["sessions"][0]["turn"] == "unknown")
+        with source.open("a") as f:
+            f.write('arted","turn_id":"split"}}\n')
+            f.write('{"type":"event_msg","payload":{"type":"task_complete","turn_id":"split"}}\n')
+        until(lambda r: r[1]["coverage"] == "complete" and r[1]["sessions"][0]["turn"] == "completed")
         for i in range(batches):
             kind, expected = ("task_complete", "completed") if i % 2 else ("task_started", "open")
             with source.open("a") as f:
                 for _ in range(100):
                     f.write('{"type":"response_item","payload":{}}\n')
-                f.write(json.dumps({"type":"event_msg","payload":{"type":kind}}) + "\n")
+                payload = {"type": kind, "turn_id": str(i // 2)}
+                f.write(json.dumps({"type": "event_msg", "payload": payload}) + "\n")
             until(lambda r: r[1]["sessions"] and r[1]["sessions"][0]["turn"] == expected)
             if (i + 1) % 10 == 0:
                 sample(child.pid, f"Batch {i + 1}")

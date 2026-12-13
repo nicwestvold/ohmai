@@ -3,7 +3,7 @@ use crate::{Activity, Coverage, Liveness, Provider, Report, Session, Turn, scan}
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs::{File, Metadata as FileInfo},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -33,6 +33,21 @@ struct Event<'a> {
     kind: &'a str,
 }
 
+#[derive(Deserialize)]
+struct TurnIds<'a> {
+    #[serde(borrow)]
+    turn_id: Option<&'a str>,
+    root_turn_id: Option<&'a str>,
+    turn_attribution: Option<Attribution<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Attribution<'a> {
+    turn_id: Option<&'a str>,
+}
+
+const MAX_OPEN: usize = 32;
+
 pub fn scan(root: &Path) -> Report {
     scan::directory(root, Provider::Codex, "jsonl", read)
 }
@@ -42,18 +57,63 @@ struct Rollout {
     metadata: Option<Metadata>,
     last_evidence_at: Option<SystemTime>,
     turn: Option<Turn>,
-    open: usize,
+    open: BTreeSet<String>,
+    anonymous: usize,
+    incomplete: bool,
     offset: u64,
 }
 
-fn read(file: File) -> Option<Session> {
+fn read(file: File, coverage: &mut Coverage) -> Option<Session> {
     let mut state = Rollout::default();
     state.feed(file)?;
+    if state.incomplete {
+        *coverage = Coverage::Partial;
+    }
     state.session()
 }
 
 impl Rollout {
+    fn lifecycle(&mut self, payload: &str) -> Option<()> {
+        let event: Event = serde_json::from_str(payload).ok()?;
+        let outcome = match event.kind {
+            "task_started" => Turn::Open,
+            "task_complete" => Turn::Completed,
+            "turn_aborted" => Turn::Interrupted,
+            _ => return Some(()),
+        };
+        let ids: TurnIds = serde_json::from_str(payload).ok()?;
+        let id = ids
+            .turn_id
+            .or_else(|| ids.turn_attribution?.turn_id)
+            .or(ids.root_turn_id);
+        if id.is_some_and(|key| !scan::valid_metadata(key, None)) {
+            return None;
+        }
+        if outcome == Turn::Open {
+            if let Some(key) = id {
+                self.open.insert(key.to_owned());
+            } else {
+                self.anonymous += 1;
+            }
+            if self.open.len() + self.anonymous > MAX_OPEN {
+                return None;
+            }
+        } else if let Some(key) = id {
+            // A delayed terminal event must not close another turn or change its outcome.
+            if !self.open.remove(key) && self.turn.is_some() {
+                return Some(());
+            }
+        } else {
+            self.anonymous = self.anonymous.saturating_sub(1);
+        }
+        if outcome == Turn::Open || (self.open.is_empty() && self.anonymous == 0) {
+            self.turn = Some(outcome);
+        }
+        Some(())
+    }
+
     fn feed(&mut self, data: impl Read) -> Option<()> {
+        self.incomplete = false;
         let mut reader = BufReader::new(data);
         let mut line = Vec::new();
         loop {
@@ -69,7 +129,15 @@ impl Rollout {
             if count as u64 > MAX_LINE {
                 return None;
             }
-            let record: Record = serde_json::from_slice(&line).ok()?;
+            let record: Record = match serde_json::from_slice(&line) {
+                Ok(record) => record,
+                Err(err) if err.is_eof() && !line.ends_with(b"\n") => {
+                    // Retry from the last complete boundary. Never cache the unfinished bytes.
+                    self.incomplete = true;
+                    return Some(());
+                }
+                Err(_) => return None,
+            };
             if let Some(raw) = record.timestamp {
                 self.last_evidence_at = self
                     .last_evidence_at
@@ -85,26 +153,7 @@ impl Rollout {
                     }
                     self.metadata = Some(meta);
                 }
-                "event_msg" => {
-                    let event: Event = serde_json::from_str(record.payload.get()).ok()?;
-                    match event.kind {
-                        "task_started" => {
-                            self.open += 1;
-                            self.turn = Some(Turn::Open);
-                        }
-                        "task_complete" | "turn_aborted" => {
-                            self.open = self.open.saturating_sub(1);
-                            if self.open == 0 {
-                                self.turn = Some(if event.kind == "task_complete" {
-                                    Turn::Completed
-                                } else {
-                                    Turn::Interrupted
-                                });
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                "event_msg" => self.lifecycle(record.payload.get())?,
                 _ => {}
             }
             self.offset += count as u64;
@@ -136,7 +185,8 @@ const BYTE_BUDGET: u64 = 64 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct Reader {
-    // Keep only metadata and lifecycle counters between scans, never raw JSONL.
+    // Keep discovery gaps separate from a transient short write on a known file.
+    partial_scan: bool,
     files: HashMap<PathBuf, (FileInfo, Rollout)>,
 }
 
@@ -191,29 +241,28 @@ impl Reader {
             }
             self.files.insert(path, (metadata, state));
         }
+        self.partial_scan = report.coverage == Coverage::Partial;
         self.summarize(report)
     }
 
     /// The common append case needs no archive walk. Discovery handles additions,
-    /// deletions, partial scans and notifications outside the known file set.
-    pub(crate) fn refresh(
-        &mut self,
-        root: &Path,
-        now: SystemTime,
-        paths: &[PathBuf],
-        coverage: Coverage,
-    ) -> Report {
-        if coverage != Coverage::Complete
-            || paths
-                .iter()
-                .any(|p| !self.files.contains_key(p) || p.is_symlink() || !p.is_file())
+    /// deletions and notifications outside the known file set.
+    pub(crate) fn refresh(&mut self, root: &Path, now: SystemTime, paths: &[PathBuf]) -> Report {
+        let paths = paths.iter().filter(|p| p.starts_with(root));
+        if paths
+            .clone()
+            .any(|p| !self.files.contains_key(p) || p.is_symlink() || !p.is_file())
         {
             return self.discover(root, now);
         }
         let mut budget = BYTE_BUDGET;
         let mut report = Report {
             provider: Provider::Codex,
-            coverage,
+            coverage: if self.partial_scan {
+                Coverage::Partial
+            } else {
+                Coverage::Complete
+            },
             sessions: vec![],
         };
         for path in paths {
@@ -228,6 +277,7 @@ impl Reader {
                 }
             }
         }
+        self.partial_scan = report.coverage == Coverage::Partial;
         self.summarize(report)
     }
 
@@ -237,6 +287,9 @@ impl Reader {
             let Some(meta) = &state.metadata else {
                 continue;
             };
+            if state.incomplete {
+                report.coverage = Coverage::Partial;
+            }
             let key = (state.last_evidence_at, info.modified().ok(), path);
             let (best, source) = latest.entry(&meta.id).or_insert((key, state));
             if key > *best {
@@ -264,7 +317,7 @@ fn update(
         if old.len() == info.len() && old.modified().ok()? == info.modified().ok()? {
             return Some((info, cached));
         }
-        if info.len() > old.len() && cached.offset == old.len() {
+        if info.len() > old.len() && (cached.offset == old.len() || cached.incomplete) {
             state = cached;
         }
     }
@@ -283,6 +336,39 @@ mod tests {
     const OPEN: &str = r#"{"type":"session_meta","payload":{"id":"a"}}
 {"type":"event_msg","payload":{"type":"task_started"}}
 "#;
+
+    #[test]
+    fn retry_only_the_unfinished_record_and_recover_coverage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout-a.jsonl");
+        let end = r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#;
+        fs::write(&path, format!("{OPEN}{}", &end[..23])).unwrap();
+        let mut reader = Reader::default();
+        let now = SystemTime::now();
+        let report = reader.discover(dir.path(), now);
+        assert_eq!(report.coverage, Coverage::Partial);
+        assert_eq!(report.sessions[0].turn, Turn::Open);
+        assert_eq!(reader.files[&path].1.offset, OPEN.len() as u64);
+        let mut output = File::options().append(true).open(&path).unwrap();
+        writeln!(output, "{}", &end[23..]).unwrap();
+        let report = reader.refresh(dir.path(), now, &[path, dir.path().with_extension("other")]);
+        assert_eq!(report.coverage, Coverage::Complete);
+        assert_eq!(report.sessions[0].turn, Turn::Completed);
+    }
+
+    #[test]
+    fn limit_simultaneous_turns_and_id_size() {
+        let mut state = Rollout::default();
+        for n in 0..=MAX_OPEN {
+            let event = format!(r#"{{"type":"task_started","turn_id":"{n}"}}"#);
+            assert_eq!(state.lifecycle(&event).is_some(), n < MAX_OPEN);
+        }
+        let event = format!(
+            r#"{{"type":"task_started","turn_id":"{}"}}"#,
+            "a".repeat(257)
+        );
+        assert!(Rollout::default().lifecycle(&event).is_none());
+    }
 
     #[test]
     fn appends_use_only_new_bytes_and_replacements_reset_state() {
