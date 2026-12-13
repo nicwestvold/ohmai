@@ -9,3 +9,5 @@ pub use model::*;
 
 /// Identifies the engine used by a client when comparing observations.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+mod scan;

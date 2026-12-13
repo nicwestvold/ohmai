@@ -11,3 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 ohmai-core = { path = "../ohmai-core" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
