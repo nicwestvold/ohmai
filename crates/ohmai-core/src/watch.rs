@@ -194,7 +194,9 @@ impl Watch {
                         if changed.iter().any(|p| p.starts_with(root))
                             || cfg!(target_os = "macos")
                                 && tick
-                                && report.sessions.iter().any(|s| s.turn == crate::Turn::Open) =>
+                                && report.sessions.iter().any(|s| {
+                                    matches!(s.turn, crate::Turn::Open | crate::Turn::Unknown)
+                                }) =>
                     {
                         self.observer.codex.refresh(root, now, &changed)
                     }

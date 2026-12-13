@@ -14,7 +14,7 @@ Usage: ohmai ls [--claude-dir DIR] [--codex-dir DIR] [--json]
        ohmai watch [--claude-dir DIR] [--codex-dir DIR] [--json]
        ohmai --help | --version
 
-Defaults to local Claude sessions and the last 24h of Codex rollout writes.
+Defaults to local Claude sessions and recent Codex rollouts (24h plus live macOS writers).
 Any directory flag switches to file replay only, without process checks.
 An open Codex turn cannot tell us whether approval is needed.
 Watch prints changes until Ctrl-C. --json streams versioned NDJSON.";

@@ -59,9 +59,20 @@ pub(crate) fn candidates(
     depth: usize,
     matches: fn(&Path) -> bool,
 ) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    visit(root, report, depth, matches, |path, _| files.push(path));
+    files
+}
+
+pub(crate) fn visit(
+    root: &Path,
+    report: &mut Report,
+    depth: usize,
+    matches: fn(&Path) -> bool,
+    mut accept: impl FnMut(std::path::PathBuf, &mut Report),
+) {
     let mut remaining = 16_384;
     let mut dirs = vec![(root.to_owned(), depth)];
-    let mut files = Vec::new();
     while let Some((dir, levels)) = dirs.pop() {
         if dir.is_symlink() {
             report.coverage = if dir == root {
@@ -88,7 +99,7 @@ pub(crate) fn candidates(
         for entry in entries {
             if remaining == 0 {
                 report.coverage = Coverage::Partial;
-                return files;
+                return;
             }
             remaining -= 1;
             let Ok((path, kind)) = entry.and_then(|e| Ok((e.path(), e.file_type()?))) else {
@@ -102,12 +113,11 @@ pub(crate) fn candidates(
                     dirs.push((path, levels - 1));
                 }
             } else if kind.is_file() && matches(&path) {
-                files.push(path);
+                accept(path, report);
             }
         }
         dirs[first..].sort_unstable();
     }
-    files
 }
 
 /// Bound the retained metadata even for malformed multi-megabyte input fields.

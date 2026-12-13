@@ -55,11 +55,15 @@ impl Writers {
         self.0.get(&identity(file)).copied().flatten()
     }
 
-    pub(super) fn scan<'a>(files: impl Iterator<Item = &'a Metadata>) -> Self {
-        let mut writers = Self(files.map(|file| (identity(file), None)).collect());
-        if writers.0.is_empty() {
-            return writers;
-        }
+    // Discard unrelated file identities before retaining a sample across ticks.
+    pub(super) fn restrict<'a>(&mut self, files: impl Iterator<Item = &'a Metadata>) {
+        self.0 = files
+            .filter_map(|file| Some((identity(file), Some(self.get(file)?))))
+            .collect();
+    }
+
+    pub(super) fn scan() -> Self {
+        let mut writers = Self::default();
         let mut pids = vec![0i32; 8192];
         let capacity = size_of_val(pids.as_slice()) as i32;
         // SAFETY: proc_listpids takes and returns byte counts. Limit it to this user.
@@ -108,13 +112,11 @@ impl Writers {
         for fd in &fds[..count] {
             if fd.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32
                 && let Some(id) = writable_file(pid, fd.proc_fd)
-                && let Some(writer) = self.0.get_mut(&id)
             {
-                // Two processes writing the same rollout cannot identify a unique PID.
-                if writer.is_some_and(|previous| previous != pid as u32) {
-                    self.0.remove(&id);
-                } else {
-                    *writer = Some(pid as u32);
+                let pid = pid as u32;
+                let writer = self.0.entry(id).or_insert(Some(pid));
+                if *writer != Some(pid) {
+                    *writer = None;
                 }
             }
         }
@@ -135,7 +137,6 @@ mod tests {
         let _reader = std::fs::File::open(&path).unwrap();
         let probe = || {
             let mut writers = Writers::default();
-            writers.0.insert(identity(&info), None);
             assert!(writers.inspect(std::process::id() as i32, &mut 8192));
             writers.get(&info)
         };

@@ -21,9 +21,10 @@ def sample(pid, label):
     )
     count = sum(s.startswith("f") and s[1:].isdigit() for s in fds.splitlines())
     print(f"{label}: {usage[0]} KiB RSS, {usage[1]} CPU time, {count} descriptors", flush=True)
+    return int(usage[0]), count
 
 
-def exercise(root, batches, leaks):
+def exercise(root, batches, leaks, soak_seconds):
     env = dict(os.environ, HOME=str(root), CLAUDE_CONFIG_DIR=str(root / ".claude"),
                CODEX_HOME=str(root / ".codex"))
     claude = root / ".claude/sessions"
@@ -31,14 +32,25 @@ def exercise(root, batches, leaks):
     claude.mkdir(parents=True)
     codex.mkdir(parents=True)
     source = codex / "rollout-demo.jsonl"
-    # A long rollout with a single live session. The reader should consume only
-    # appended bytes after the first scan.
+    # Over the entire scan budget. Construct a valid file without a large allocation.
+    header = '{"type":"session_meta","payload":{"id":"demo"}}\n'
     with source.open("w") as f:
-        f.write('{"type":"session_meta","payload":{"id":"demo"}}\n')
-        f.write(('{"type":"response_item","payload":"' + 'x' * 2000 + '"}\n') * 4096)
+        f.write(header)
+        block = '{"type":"response_item","payload":"' + 'x' * 65536 + '"}\n'
+        for _ in range(1280):
+            f.write(block)
+        f.write('{"type":"event_msg","payload":{"type":"task_started","turn_id":"big"}}\n')
+
+    def listing(expected_exit):
+        result = subprocess.run([BINARY, "ls", "--json"], env=env, stdout=subprocess.PIPE,
+                                timeout=12)
+        assert result.returncode == expected_exit, result.returncode
+        return json.loads(result.stdout)["reports"][1]
+
     start = time.monotonic()
-    subprocess.run([BINARY, "ls", "--json"], env=env, check=True, stdout=subprocess.DEVNULL)
-    print(f"Cold process listing: {(time.monotonic() - start) * 1000:.1f} ms", flush=True)
+    report = listing(1)
+    assert report["coverage"] == "partial" and report["sessions"][0]["turn"] == "open"
+    print(f"80 MiB cold listing: {(time.monotonic() - start) * 1000:.1f} ms", flush=True)
     child = subprocess.Popen([BINARY, "watch", "--json"], env=env, stdout=subprocess.PIPE, bufsize=0)
     seq = 0
 
@@ -60,13 +72,22 @@ def exercise(root, batches, leaks):
         raise TimeoutError("expected update did not arrive")
 
     try:
-        assert read()["event"] == "snapshot"
+        initial = read()
+        assert initial["event"] == "snapshot"
+        assert initial["snapshot"]["reports"][1]["sessions"][0]["turn"] == "open"
         ready = read()
         print("Monitor:", ready["monitor"], flush=True)
         assert ready["event"] == "ready"
         sample(child.pid, "Start")
         assert read()["event"] == "heartbeat"
         sample(child.pid, "Idle")
+        with source.open("a") as f:
+            f.write('{"type":"event_msg","payload":{"type":"task_complete","turn_id":"big"}}\n')
+        until(lambda r: r[1]["sessions"][0]["turn"] == "completed")
+        replacement = source.with_suffix(".new")
+        replacement.write_text(header)
+        replacement.replace(source)
+        until(lambda r: r[1]["coverage"] == "complete" and r[1]["sessions"][0]["turn"] == "unknown")
         # Keep the stale file after the synthetic process exits.
         with subprocess.Popen(["/bin/sleep", "30"]) as agent:
             status = claude / f"{agent.pid}.json"
@@ -98,6 +119,11 @@ def exercise(root, batches, leaks):
                 output.write('{"type":"event_msg","payload":{"type":"task_started","turn_id":"held"}}\n')
                 output.flush()
                 until(lambda r: r[1]["sessions"][0]["pid"] == agent.pid)
+                old = time.time() - 48 * 3600
+                os.utime(source, (old, old))
+                assert listing(0)["sessions"][0]["pid"] == agent.pid
+                os.utime(source, None)
+                print("48-hour-old live writer discovered", flush=True)
             finally:
                 agent.terminate()
         until(lambda r: r[1]["sessions"][0]["turn"] == "open"
@@ -117,6 +143,30 @@ def exercise(root, batches, leaks):
             until(lambda r: r[1]["sessions"] and r[1]["sessions"][0]["turn"] == expected)
             if (i + 1) % 10 == 0:
                 sample(child.pid, f"Batch {i + 1}")
+        if soak_seconds:
+            # One continuing process, mostly idle with periodic writes and minute reconciliations.
+            baseline, descriptors = sample(child.pid, "Soak baseline")
+            peak = baseline
+            started = time.monotonic()
+            deadline = started + soak_seconds
+            cycle = 0
+            while time.monotonic() < deadline:
+                target = min(deadline, time.monotonic() + 30)
+                while time.monotonic() < target:
+                    read()
+                elapsed = int(time.monotonic() - started)
+                kind, expected = ("task_complete", "completed") if cycle % 2 else ("task_started", "open")
+                with source.open("a") as f:
+                    payload = {"type": kind, "turn_id": f"soak-{cycle // 2}"}
+                    f.write(json.dumps({"type": "event_msg", "payload": payload}) + "\n")
+                until(lambda r: r[1]["sessions"][0]["turn"] == expected)
+                cycle += 1
+                if cycle == 1 or cycle % 10 == 0 or time.monotonic() >= deadline:
+                    rss, count = sample(child.pid, f"Soak {elapsed}s")
+                    peak = max(peak, rss)
+                    if count > descriptors + 2:
+                        raise RuntimeError("Descriptor growth during soak")
+            print(f"Soak completed, sampled peak growth {peak - baseline} KiB", flush=True)
         source.unlink()
         until(lambda r: not r[1]["sessions"] and r[1]["coverage"] == "complete")
         sample(child.pid, "After deletion")
@@ -134,7 +184,11 @@ def exercise(root, batches, leaks):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batches", type=int, default=60)
+    parser.add_argument("--soak-seconds", type=int, default=0,
+                        help="additional time for heartbeat checks and periodic writes")
     parser.add_argument("--leaks", action="store_true")
     args = parser.parse_args()
+    if args.soak_seconds and args.batches % 2:
+        parser.error("Use an even number of warmup batches so the last turn is closed")
     with tempfile.TemporaryDirectory() as tmp:
-        exercise(Path(tmp).resolve(), args.batches, args.leaks)
+        exercise(Path(tmp).resolve(), args.batches, args.leaks, args.soak_seconds)

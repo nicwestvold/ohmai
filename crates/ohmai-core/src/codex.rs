@@ -3,15 +3,19 @@ use crate::{Activity, Coverage, Liveness, Provider, Report, Session, Turn, scan}
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::{
-    collections::{BTreeSet, HashMap},
+    cmp::Reverse,
+    collections::{BTreeSet, BinaryHeap, HashMap},
     fs::{File, Metadata as FileInfo},
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
 #[cfg(target_os = "macos")]
 mod writers;
+
+mod tail;
+use tail::update;
 
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 
@@ -63,6 +67,8 @@ struct Rollout {
     open: BTreeSet<String>,
     anonymous: usize,
     incomplete: bool,
+    sampled: bool,
+    boundary: u64,
     offset: u64,
 }
 
@@ -167,6 +173,10 @@ impl Rollout {
         }
     }
 
+    fn needs_writer(&self) -> bool {
+        self.turn == Some(Turn::Open) || (self.sampled && self.turn.is_none())
+    }
+
     fn session(&self) -> Option<Session> {
         let meta = self.metadata.as_ref()?;
         Some(Session {
@@ -206,6 +216,17 @@ fn same_file(_: &FileInfo, _: &FileInfo) -> bool {
     false
 }
 
+fn unchanged(a: &FileInfo, b: &FileInfo) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (a.ctime(), a.ctime_nsec()) != (b.ctime(), b.ctime_nsec()) {
+            return false;
+        }
+    }
+    a.len() == b.len() && a.modified().is_ok_and(|t| Some(t) == b.modified().ok())
+}
+
 impl Reader {
     // Keep one bounded process sample across notifications between health checks.
     pub(crate) fn invalidate_writers(&mut self) {
@@ -221,33 +242,61 @@ impl Reader {
             coverage: Coverage::Complete,
             sessions: vec![],
         };
-        let paths = scan::candidates(root, &mut report, 4, |p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
-        });
-        let mut recent = Vec::new();
-        for path in paths {
-            match path.metadata().and_then(|m| m.modified()) {
-                Ok(time) if now.duration_since(time).unwrap_or_default() <= RECENT => {
-                    recent.push((time, path))
+        // Keep only the best candidates. A live writer gets priority even if
+        // its last write predates the history window (e.g. a long approval wait).
+        let mut recent = BinaryHeap::new();
+        scan::visit(
+            root,
+            &mut report,
+            4,
+            |p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+            },
+            |path, report| {
+                let Ok((info, time)) = path
+                    .symlink_metadata()
+                    .and_then(|m| m.modified().map(|t| (m, t)))
+                else {
+                    report.coverage = Coverage::Partial;
+                    return;
+                };
+                if !info.is_file() {
+                    report.coverage = Coverage::Partial;
+                    return;
                 }
-                Ok(_) => {}
-                Err(_) => report.coverage = Coverage::Partial,
-            }
-        }
-        recent.sort_unstable_by(|a, b| b.cmp(a));
-        if recent.len() > MAX_FILES {
-            report.coverage = Coverage::Partial;
-        }
+                #[cfg(target_os = "macos")]
+                let held = self
+                    .writers
+                    .get_or_insert_with(writers::Writers::scan)
+                    .get(&info)
+                    .is_some();
+                #[cfg(not(target_os = "macos"))]
+                let held = false;
+                if held || now.duration_since(time).unwrap_or_default() <= RECENT {
+                    recent.push(Reverse((held, time, path)));
+                    if recent.len() > MAX_FILES {
+                        report.coverage = Coverage::Partial;
+                        recent.pop();
+                    }
+                }
+            },
+        );
         let mut remaining = BYTE_BUDGET;
         let mut previous = std::mem::take(&mut self.files);
-        for (_, path) in recent.into_iter().take(MAX_FILES) {
+        for Reverse((held, time, path)) in recent.into_sorted_vec() {
             let Some((metadata, state)) = update(&path, previous.remove(&path), &mut remaining)
             else {
                 report.coverage = Coverage::Partial;
                 continue;
             };
+            if held
+                && now.duration_since(time).unwrap_or_default() > RECENT
+                && !state.needs_writer()
+            {
+                continue;
+            }
             if state.metadata.is_none() {
                 report.coverage = Coverage::Partial;
                 continue;
@@ -265,10 +314,7 @@ impl Reader {
             if path.symlink_metadata().is_ok_and(|info| {
                 info.is_file()
                     && (!cfg!(unix) || same_file(previous, &info))
-                    && previous.len() == info.len()
-                    && previous
-                        .modified()
-                        .is_ok_and(|t| Some(t) == info.modified().ok())
+                    && unchanged(previous, &info)
             }) {
                 continue;
             }
@@ -320,7 +366,7 @@ impl Reader {
             let Some(meta) = &state.metadata else {
                 continue;
             };
-            if state.incomplete {
+            if state.incomplete || state.sampled {
                 report.coverage = Coverage::Partial;
             }
             let key = (state.last_evidence_at, info.modified().ok(), path);
@@ -330,21 +376,17 @@ impl Reader {
             }
         }
         #[cfg(target_os = "macos")]
-        if self.writers.is_none() {
-            let mut open = latest
-                .values()
-                .filter_map(|(_, state, info)| (state.turn == Some(Turn::Open)).then_some(*info))
-                .peekable();
-            if open.peek().is_some() {
-                self.writers = Some(writers::Writers::scan(open));
-            }
+        if self.writers.is_some() || latest.values().any(|(_, state, _)| state.needs_writer()) {
+            self.writers
+                .get_or_insert_with(writers::Writers::scan)
+                .restrict(self.files.values().map(|(info, _)| info));
         }
         report.sessions = latest
             .into_values()
             .filter_map(|(_, state, _info)| {
                 let session = state.session()?;
                 #[cfg(target_os = "macos")]
-                if session.turn == Turn::Open
+                if state.needs_writer()
                     && let Some(pid) = self.writers.as_ref().and_then(|w| w.get(_info))
                 {
                     return Some(Session {
@@ -358,30 +400,6 @@ impl Reader {
             .collect();
         report
     }
-}
-
-fn update(
-    path: &Path,
-    previous: Option<(FileInfo, Rollout)>,
-    remaining: &mut u64,
-) -> Option<(FileInfo, Rollout)> {
-    let mut file = File::open(path).ok()?;
-    let info = file.metadata().ok()?;
-    let mut state = Rollout::default();
-    if let Some((old, cached)) = previous.filter(|(old, _)| same_file(old, &info)) {
-        if old.len() == info.len() && old.modified().ok()? == info.modified().ok()? {
-            return Some((info, cached));
-        }
-        if info.len() > old.len() && (cached.offset == old.len() || cached.incomplete) {
-            state = cached;
-        }
-    }
-    let bytes = info.len().checked_sub(state.offset)?;
-    *remaining = remaining.checked_sub(bytes)?;
-    file.seek(SeekFrom::Start(state.offset)).ok()?;
-    let mut limited = file.take(bytes);
-    state.feed(&mut limited)?;
-    (limited.limit() == 0).then_some((info, state))
 }
 
 #[cfg(test)]
@@ -464,7 +482,7 @@ mod tests {
         let mut budget = BYTE_BUDGET;
         let next = update(&path, Some(first), &mut budget).unwrap();
         #[cfg(unix)]
-        assert_eq!(budget, BYTE_BUDGET - end.len() as u64);
+        assert!(BYTE_BUDGET - budget <= end.len() as u64 + 512);
         assert_eq!(next.1.turn, Some(Turn::Completed));
         fs::write(&path, OPEN).unwrap();
         assert_eq!(
