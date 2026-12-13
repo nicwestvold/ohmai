@@ -8,7 +8,7 @@ The plan is a reusable Rust library with two consumers. A standalone `ohmai` CLI
 
 ## Workspace and architecture
 
-**Start with the [working example and next assignments](cli-start.md).** The CLI reads explicitly supplied directories of Claude status files and Codex rollouts. Live discovery, process checks and streaming are planned.
+**Start with the [working example and next assignments](cli-start.md).** The CLI lists and watches local Claude Code sessions and recent Codex rollouts. Explicit directories select isolated replay.
 
 ```text
 Cargo.toml, Cargo.lock          Rust workspace and shared dependency resolution
@@ -16,6 +16,10 @@ crates/
   ohmai-core/                   Rust library, independent of Swift and the terminal
     src/lib.rs                  public exports
     src/model.rs                Snapshot, Report, Session and evidence types
+    src/observer.rs             live and replay sources
+    src/process.rs              PID identity checks
+    src/scan.rs                 bounded directory discovery
+    src/watch.rs                notification coalescing and reconciliation
     src/claude.rs               Claude status reader
     src/codex.rs                Codex rollout reader
     tests/                      reader tests
@@ -27,15 +31,15 @@ App/, Packages/, LidHelper/     existing Swift app, Swift packages and root help
 Config/, project.yml, scripts/  existing Mac build and release tooling
 ```
 
-Run Cargo from the repo root. The Rust binary goes under `target/`. The app stays in place and has no Rust build dependency. Keep one-way dependencies from `ohmai-cli` to `ohmai-core`. Add modules for platform probes and watch support when those capabilities arrive. A separate crate should have a concrete consumer or build requirement.
+Run Cargo from the repo root. The Rust binary goes under `target/`. The app stays in place and has no Rust build dependency. Keep one-way dependencies from `ohmai-cli` to `ohmai-core`. A separate crate should have a concrete consumer or build requirement.
 
 ```text
 Claude status files ─┐
                      ├─► provider reports ─► snapshot ─► ohmai ls ─► terminal / JSON
 Codex rollouts ──────┘          │
-                               └─► future observer ─► ohmai watch --json
+                               └─► live observer   ─► ohmai watch --json
                                                           │
-                                                   Swift child-process client
+                                                   Planned Swift child-process client
                                                      ├─► session display
                                                      └─► LeaseBook ─► Policy
 ```
@@ -43,10 +47,6 @@ Codex rollouts ──────┘          │
 The [model](../crates/ohmai-core/src/model.rs) groups sessions by provider so a failed scan remains visible even when another succeeds. Provider plus session ID identifies a conversation. A process is a separate observation and a PID alone cannot establish identity. Keep the time of the scan distinct from the last source evidence and the start of the reported activity. A new scan of an old rollout cannot establish fresh progress.
 
 The CLI owns the public wire format. The future Mac client should launch a bundled executable by absolute path, without relying on a user's shell or a global install. Treat the observer as an unprivileged child separate from the lid helper. A disconnect invalidates the stream and ends lease renewals. Reconnect by replacing stale state with a fresh snapshot.
-
-## Design exercise
-
-> Walk through a day with five concurrent Claude Code and Codex sessions. Two share a working directory, one needs approval, one stopped writing logs, and one finished while I was at lunch. Sketch what a terminal listing could truthfully show. For each field, identify the signal, its limits, and how to test it. Challenge whether an existing tool already solves this. Propose the smallest useful experiment before committing to a daemon or database.
 
 ## Boundaries
 
@@ -56,19 +56,13 @@ The CLI owns the public wire format. The future Mac client should launch a bundl
 - Keep provider and OS-specific code behind adapters so the engine can run outside macOS. The CLI owns arguments, rendering, and serialization. The engine exposes snapshots and ongoing observations.
 - Peers include ghcache for GitHub state and todo for intended outcomes. A user can have sessions with no associated task or execution. Avoid direct access to sibling databases.
 
-## First experiment
+## Verification
 
-Try a local, read-only `ohmai ls` with human and `--json` output. Start with one provider, then test the model against the other. Show enough identity to distinguish sessions in the same repo. Make no network requests. Extract only session metadata and usage numbers. Keep prompts, responses, and source code out of storage, logs, fixtures, and output.
-
-Use [agent integration notes](agent-integrations.md) and [sanitized Swift fixtures](../Packages/OhmaiCore/Tests/) as research leads. Verify the signals independently. A snapshot can miss a short turn entirely, so describe what happened while I was away only when the provider records it or the observer witnessed it.
-
-Check stale files, PID reuse, missing timestamps, resumed sessions, and explicit completion versus interruption. The existing ohmai Codex adapter cannot reliably detect approval waits from rollout data. Surface coverage gaps so an empty waiting list is interpretable.
-
-Success means I can identify the right session faster and understand where the answer is uncertain.
+Use [agent integration notes](agent-integrations.md) and [sanitized Swift fixtures](../Packages/OhmaiCore/Tests/) to check provider behavior. The [CLI guide](cli-start.md) documents the stream contract, scan limits and repeatable release soak test. Keep test inputs synthetic or sanitized. Make no network requests and never retain or display message content.
 
 ## Evaluate Mac integration
 
-1. Add a foreground `ohmai watch --json`. Emit versioned newline-delimited JSON on stdout and diagnostics on stderr. Start with a snapshot and an explicit readiness signal, then stream ordered updates. Report observation failures and define how a client detects a stale observer. Shut down when the client disconnects.
+1. Use the existing `ohmai watch --json` stream. Validate readiness, sequence numbers, coverage, disconnect and heartbeat timeout before relying on observations.
 2. Compare Rust and Swift against the same sanitized scenarios. Document intentional differences, especially a quiet session versus an exited process, and a completed turn versus an interruption. Cover pi before replacing the shipping adapters.
 3. In a debug build, try a bundled child process for live observation. Test startup, disconnect, restart, and sleep/wake with fake power controls. Lost observations must never extend a power lease. Rebuild state from a fresh snapshot after reconnecting.
 4. Measure accuracy, latency, idle wakeups, and memory use against the current app. Check packaging and signing before switching the default. Keep the Swift UI, power policy, lid helper, and usage ledger intact during the experiment.

@@ -1,34 +1,56 @@
-# Session listing and next steps
+# Using the ohmai CLI
 
-**Implemented on `feat/cli-sessions`** — `ohmai ls` reads explicit local directories. It shows recorded evidence. It does not discover live sessions or check processes yet. See [the architecture](cli.md) and [shared types](../crates/ohmai-core/src/model.rs).
+Build from the repo root with stable Rust (edition 2024). No app install or daemon is required.
 
-## Try the first milestone
+```sh
+cargo build --release --locked
+target/release/ohmai ls
+target/release/ohmai ls --json
+target/release/ohmai watch
+target/release/ohmai watch --json
+```
 
-Use stable Rust with edition 2024 support. Run from the repository root.
+## Reading a live listing
+
+- **Claude Code** uses numeric status files in `~/.claude/sessions` or `$CLAUDE_CONFIG_DIR/sessions`. The filename and recorded PID must agree. macOS uses the kernel process start time. Other platforms try `/bin/ps` in UTC. The observer excludes exited processes, zombies and detected PID reuse. It allows five seconds of clock skew against `procStart`, falling back to a check that the process could have existed at `startedAt`. Missing identity evidence leaves liveness unknown. A failed process lookup marks coverage partial. A resumed conversation can have multiple distinct live processes.
+- **Codex** uses `rollout-*.jsonl` files modified in the last 24 hours under `~/.codex/sessions` or `$CODEX_HOME/sessions`. The latest evidence per session ID wins. The most recent turn can be open, completed, interrupted or unknown. An open turn cannot prove progress, an approval wait or a live process. Process and activity stay unknown. A completed turn says nothing about whether the user's task succeeded.
+- **Evidence age** comes from provider timestamps. Evidence at least an hour old is stale. Missing and future timestamps yield unknown. This is separate from the process check and the Mac app's sleep policy. A live Claude process may still be waiting even if its status has not changed in hours.
+- **Coverage** applies to the scan within this scope. A missing default provider directory is absent. An empty readable directory is complete. An inaccessible root is unavailable. A bad file or exceeded scan limit produces partial results. For `ls`, exit 0 covers complete or absent sources, 1 covers partial or unavailable results and 2 is a usage error. Diagnostics go to stderr.
+
+## Watch protocol
+
+The foreground command prints the current table and replacements when state changes. Stop with Ctrl-C. With `--json`, stdout is newline-delimited JSON. Each record has `version: 1`, a zero-based increasing `seq`, the event name, Unix time `at_ms` and `monitor` (native or rescan).
+
+| Event | Consumer action |
+|---|---|
+| `snapshot` | Read the initial `snapshot` field, shaped like `ohmai ls --json`. |
+| `ready` | Initial discovery finished. Check coverage before interpreting empty results. |
+| `update` | Replace the entire snapshot. Missing rows have dropped out of observation. |
+| `heartbeat` | The observer is responsive. Do not refresh individual activity timestamps. |
+
+Expect an idle heartbeat about every five seconds. Treat EOF, a sequence gap, unsupported protocol version or 15 seconds without a record as loss of observation. On restart discard prior state and wait for a new snapshot and readiness. The JSON producer exits on a broken pipe at the next write. Changes can coalesce, so a short-lived transition may be missed. This is a current-state stream, not a durable event log.
+
+## Replay without touching live data
+
+Either directory flag switches both commands to replay. Only supplied paths are read, with no process checks or home-directory fallback. Direct regular files with the matching extension each produce a row. Missing explicit roots are unavailable. Symlink entries are skipped.
 
 ```sh
 fixtures=Packages/OhmaiCore/Tests
-claude_dir="$fixtures/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/sessions"
-codex_dir="$fixtures/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0"
 sample=$(mktemp -d)
-cp "$claude_dir/waiting.json" "$codex_dir/open-turn.jsonl" "$sample/"
-cargo run --locked -- ls --claude-dir "$sample" --codex-dir "$sample"
-cargo run --locked -- ls --claude-dir "$sample" --codex-dir "$sample" --json
+cp "$fixtures/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/sessions/waiting.json" "$sample/"
+cp "$fixtures/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0/open-turn.jsonl" "$sample/"
+target/release/ohmai ls --claude-dir "$sample" --codex-dir "$sample" --json
+target/release/ohmai watch --claude-dir "$sample" --codex-dir "$sample" --json
 ```
 
-Expect a waiting Claude session and an open Codex turn with unknown activity. Both point at the same project. Only the Claude record supplies a PID. Each provider's three fixtures are alternative states of one conversation, so select one file per provider. The [Claude](../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/README.md) and [Codex](../Packages/OhmaiCore/Tests/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0/README.md) fixture notes explain which cases were constructed.
+Expect a waiting Claude session and an open Codex turn with unknown activity. The [Claude](../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/README.md) and [Codex](../Packages/OhmaiCore/Tests/OhmaiCodexAdapterTests/Fixtures/codex-0.169.0/README.md) fixture sets each represent alternate states of one conversation.
 
-## Contract
-
-- Supply at least one of `--claude-dir` and `--codex-dir`. Scans read regular files directly in each directory with the matching extension. Each valid file produces one row. Symlink entries and subdirectories are skipped.
-- Claude status files are capped at 64 KiB. Codex records are bounded at 4 MiB per line. A malformed or oversized record discards that file because it could hide a transition. Other files remain visible.
-- Exit 0 indicates complete coverage, including an empty directory. Exit 1 indicates incomplete coverage with results still on stdout. Check each report for `partial` or `unavailable`. Exit 2 indicates a usage error with empty stdout. Diagnostics go to stderr.
-- Coverage refers to the files scanned. Codex rollouts cannot reliably identify approval waits. A completed turn does not establish task success. Liveness is always unknown in replay.
-- JSON v1 uses Unix milliseconds, full provider IDs and null for missing values. Reports and rows sort by provider, session ID and PID. Example with one provider follows.
+JSON v1 carries `mode` (live or replay), `observed_at_ms` and a list of provider reports. Session IDs are full, times are Unix milliseconds, and unavailable optional values are null. An example with one replay source follows.
 
 ```json
 {
   "version": 1,
+  "mode": "replay",
   "observed_at_ms": 1794702400000,
   "reports": [{
     "provider": "claude",
@@ -36,28 +58,28 @@ Expect a waiting Claude session and an open Codex turn with unknown activity. Bo
     "sessions": [{
       "id": "demo-1", "pid": 4242, "cwd": "/demo",
       "activity": "waiting", "liveness": "unknown", "turn": "unknown",
-      "activity_since_ms": 1794702374093, "last_evidence_at_ms": 1794702374093
+      "freshness": "recent", "activity_since_ms": 1794702374093,
+      "last_evidence_at_ms": 1794702374093
     }]
   }]
 }
 ```
 
-## Next milestone — bare `ohmai ls`
+## Resource limits and checks
 
-### Coordinator prompt
-
-> Read AGENTS.md, docs/cli.md and this guide. Start from the feature branch with the explicit-directory listing. Deliver bounded live discovery for bare ohmai ls while preserving the deterministic replay path. Define injectable process and clock interfaces first. Keep tests on synthetic directories, sanitized fixtures and fake process data. Keep the Swift app unchanged. Own shared types, dependencies, manifests and final integration.
-
-Independent assignments after the coordinator establishes the interfaces:
-
-1. **Claude discovery.** Discover numeric per-process status files, check process start time for PID reuse and handle resumed sessions. Preserve waiting observations independently of power timeouts. Compare with the [Swift scanner](../Packages/OhmaiCore/Sources/OhmaiAdapterSupport/StatusRecord.swift).
-2. **Codex discovery.** Find nested rollout files with bounded work. Measure scan cost on a synthetic tree. Report incomplete coverage explicitly when limits are reached. Distinguish missing process evidence, stale open turns and explicit endings. Compare with the [Swift rule](../Packages/OhmaiCore/Sources/OhmaiCodexAdapter/CodexActivity.swift).
-3. **CLI integration.** Distinguish live and recorded evidence, stale signals, unavailable providers and empty scans in the table and JSON. Use synthetic snapshots. Preserve the rule that supplying any explicit directory disables all default discovery.
-
-Check the five-session case, missing roots, process exit and PID reuse before starting [watch and Mac integration](cli.md#evaluate-mac-integration).
+- Live scans examine at most 16,384 directory entries per provider, 512 Claude candidates, and the 64 newest recent Codex files within four levels of subdirectories. The Codex read budget is 64 MiB per scan. Files beyond the budget can be omitted. Replay is flat, capped at 16,384 entries and 512 rows per provider.
+- Claude files are capped at 64 KiB and Codex lines at 4 MiB. Invalid or oversized records exclude that file. IDs and working directories are limited to 256 and 4,096 bytes. The live Codex cache retains metadata, lifecycle counters and offsets. On Unix, appends to the same file on a complete newline boundary can resume from the previous offset. Truncation or replacement forces a fresh parse.
+- Native notifications coalesce over 200 ms with a bounded queue of 32 pending paths. Overflow triggers reconciliation. The observer checks active Claude processes and root availability about every five seconds and reconciles directories every minute. If native registration fails, watch uses five-second scans. Explicit replay may reread entire files on a change.
+- Use synthetic inputs for testing. On macOS the optional [soak check](../scripts/check-watch.py) creates a temporary home and a short-lived test process. It measures cold listing, resident memory, cumulative CPU time and file descriptors through 100 batches of 101 writes each. It checks process exit, file removal and closing the NDJSON reader. Inspect the samples for growth after warm-up. A restricted `leaks` run has limited visibility.
 
 ```sh
 cargo fmt --all --check
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --release --locked
+python3 scripts/check-watch.py --batches 100 --leaks
 ```
+
+## Next assignment
+
+> Compare Rust and Swift observation with sanitized fixtures. Add pi coverage before switching the shipping app. Keep the Swift app independently buildable and follow [the integration plan](cli.md#evaluate-mac-integration). Measure combined memory, idle wakeups and recovery before enabling any integration by default.
