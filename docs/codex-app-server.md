@@ -1,6 +1,23 @@
 # Observing Codex through a shared app server
 
-Keep local rollout observation as the default for `ohmai ls` and `ohmai watch`. A passive app-server client is worth pursuing as an optional source of **waiting** states for sessions on a known shared server. Starting another app server gives it its own set of loaded threads. This experiment establishes no coverage for unrelated TUI processes, desktop sessions or other servers.
+**Decision — keep rollouts as the default.** An optional local client is feasible for CLI sessions sharing a Codex server. Hold off on making it the primary source. The tests below found two gaps in coverage and a privacy cost to restoring state after reconnect. Ohmai itself stays a foreground command.
+
+## Which sessions can we see?
+
+On macOS, the probe launches the actual Codex 0.177.3 terminal UI in a pseudo-terminal, with an empty temporary home, a trusted synthetic workspace and a mock provider. It verifies each rollout ID against `thread/loaded/list`.
+
+| Launch | Result |
+|---|---|
+| First ordinary `codex` | Codex started a background server and exposed the new thread. |
+| Second ordinary `codex` in the same home | The observer saw the new ID and a status broadcast. No wrapper was needed. |
+| OpenAI CLI with its own `--no-daemon` option | The rollout existed, but its thread was absent from the shared server. |
+| Desktop | Unverified. The desktop client was unavailable during the test. A shared binary or rollout directory alone cannot prove that the desktop publishes its live threads to the same server. |
+
+The control socket on this build was `$CODEX_HOME/app-server-control/app-server-control.sock`. Treat the location as version-dependent. Check the configured home, socket type and owner first. Never probe arbitrary sockets or launch a server to discover sessions. For a desktop follow-up, use a separate test profile and match a synthetic desktop rollout ID against the server's loaded list and subsequent status notifications. No user server was queried during this experiment.
+
+## Can we recover a wait privately?
+
+A new connection during either wait received IDs from `thread/loaded/list` with no current wait flag or replayed status at that point. Only the additional `thread/read` in the experiment recovered the flag, and it also delivered synthetic prompt text. The new connection received the next status change. Until there is a verified status-only snapshot, clear waits on disconnect and use unknown activity until the next notification. Keep the file watcher available throughout.
 
 ## What worked
 
@@ -26,7 +43,7 @@ A late observer can find the ID via `thread/loaded/list`. A subsequent `thread/r
 
 ## Reproduce
 
-Use a local Codex binary and uv with the pinned websockets dependency cached. The probe supplies an isolated home, config and local mock. It uses no real sessions, model credentials or production endpoint. The macOS cross-check also requires the release CLI.
+Use a local Codex binary and uv with the pinned websockets dependency cached. The probe supplies an isolated home, config and local mock. It stops the test daemon and checks for helpers running from the disposable installation before deleting the home. A busy test daemon may require forced cleanup of those helpers. It uses no real sessions, model credentials or production endpoint. The macOS cross-check also requires the release CLI.
 
 ```sh
 cargo build --release --locked
