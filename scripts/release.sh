@@ -147,6 +147,12 @@ shasum -a 256 "$DMG" | tee "${DMG}.sha256"
 mv "$OUT/ohmai.xcarchive/dSYMs" "$OUT/dSYMs"
 rm -rf "$OUT/ohmai.xcarchive" "$OUT/export"
 
+if [[ "$(git branch --show-current)" != "main" ]]; then
+  echo "Private candidate: $DMG"
+  echo "Merge to main and build the public release there before tagging."
+  exit 0
+fi
+
 cat <<EOF
 
 Done: ${DMG}

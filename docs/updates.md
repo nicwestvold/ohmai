@@ -27,4 +27,4 @@ Verified 2026-11-14, builds 5 → 6 → 7:
 3. notarize (`notarytool --keychain-profile ohmai-notary`) + staple + Gatekeeper check. First accepted build: 0.1.0 (1), 2026-11-14.
 4. disk image (`.dmg` with an Applications shortcut), itself signed, notarized and stapled (+ SHA-256). Releases were zips up to build 11.
 
-It refuses a dirty tree and a build number not above the latest `build-*` tag.
+It refuses a dirty tree and a build number not above the latest `build-*` tag. Private candidates can be signed on a feature branch. Before public distribution, verify the app on Intel and Apple silicon, record idle and full-workday resource use, and check real sleep and wake. Merge the reviewed changes into `main` before building and tagging the public release. Always tag the exact commit used for the released image.
