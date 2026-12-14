@@ -64,7 +64,7 @@ class Trial:
         self.pi = root / "Library/Application Support/ohmai/pi"
         self.codex = root / ".codex/sessions"
         self.env = dict(HOME=str(root), PATH="/usr/bin:/bin", OHMAI_BENCH_OBSERVERS=mode,
-                        OHMAI_COMPARE_CLI="0" if mode == "swift" else "1",
+                        OHMAI_COMPARE_CLI="1" if mode == "both" else "0",
                         OHMAI_CLAUDE_SESSIONS_DIR=str(self.claude), OHMAI_PI_STATUS_DIR=str(self.pi),
                         OHMAI_CODEX_SESSIONS_DIR=str(self.codex), OHMAI_USAGE_HOME=str(root),
                         OHMAI_LEDGER_DB=str(root / "usage.sqlite"))
@@ -89,6 +89,9 @@ class Trial:
             self.state[source] = sum((event[k] for k in AGENTS), [])
             if source == "rust":
                 self.child = event["child"]
+        elif source == "fallback":
+            self.child = None
+            self.state["rust"] = sum((event[k] for k in AGENTS), [])
         elif source == "lost":
             if any(sum(event[k]) for k in AGENTS):
                 raise RuntimeError("Retained claims after observer loss")
@@ -223,7 +226,7 @@ class Trial:
                     raise RuntimeError("Unexpected observer")
                 os.kill(pid, signal.SIGSTOP)
                 try:
-                    deadline = time.monotonic() + 26
+                    deadline = time.monotonic() + 33
                     while self.child in (None, pid) and time.monotonic() < deadline:
                         self.read(1)
                     if self.lost != lost+2 or self.state.get("rust") != waiting or self.child in (None, pid):
@@ -256,6 +259,25 @@ class Trial:
             replacement.replace(self.rollout)
 
         self.step("same-size rotation", rotate, empty)
+        if self.mode == "rust":
+            self.agents.append(subprocess.Popen(["/bin/sleep", "60"], env=self.env))
+            self.step("active before third failure", lambda: status(self.claude, self.agents[-1].pid, "busy"), busy)
+            pid = self.child
+            parent = subprocess.check_output(["/bin/ps", "-p", str(pid), "-o", "ppid="])
+            if int(parent) != self.app.pid:
+                raise RuntimeError("Unexpected observer")
+            os.kill(pid, signal.SIGTERM)
+            deadline = time.monotonic() + 5
+            while self.child is not None and time.monotonic() < deadline:
+                self.read(1)
+            if self.child is not None or self.state.get("rust") != busy:
+                raise RuntimeError("Swift fallback did not rescan live sessions")
+            self.app.stdin.write(b"wake\n")
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline:
+                if self.read(1) in ("lost", "rust"):
+                    raise RuntimeError("Exhausted observer restarted")
+            print("Swift fallback survived wake", flush=True)
         if (self.root / ".local/share/ohmai/usage.sqlite").exists():
             raise RuntimeError("Duplicate usage ledger")
         self.summary.update(peak_footprint_mib=round(max(s["footprint"] for s in self.samples), 2),

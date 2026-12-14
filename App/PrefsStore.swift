@@ -17,6 +17,9 @@ final class PrefsStore {
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private let defaults: UserDefaults
 
+    /// Read once at startup. Allows a signed installation to use Swift alone.
+    var disableRustObserver: Bool { defaults.bool(forKey: "disableRustObserver") }
+
     private enum Key {
         static let keepAwakeEnabled = "keepAwakeEnabled"
         static let keepDisplayAwake = "keepDisplayAwake"

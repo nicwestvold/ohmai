@@ -55,6 +55,32 @@ struct ProcessTests {
         #expect(losses == 2)
     }
 
+    @Test func readyThenCrashStopsAfterThreeLossesEvenAcrossWake() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tool = home.appending(path: "observer")
+        try """
+        #!/bin/sh
+        echo $$ >> "$HOME/starts"
+        echo '{"version":1,"seq":0,"event":"snapshot","snapshot":{"version":1,"mode":"live","reports":[{"provider":"claude","coverage":"complete","sessions":[]},{"provider":"codex","coverage":"absent","sessions":[]},{"provider":"pi","coverage":"absent","sessions":[]}]}}'
+        echo '{"version":1,"seq":1,"event":"ready"}'
+        exit 1
+        """.write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        let client = WatchClient(executable: tool, home: home, retry: .milliseconds(80))
+        var states = [Bool]()
+        client.onSnapshot = { frame, _ in states.append(frame != nil) }
+        client.start()
+        defer { client.stop() }
+        try await eventually { client.exhausted }
+        client.restart()
+        client.start()
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(states == [true, false, true, false, true, false])
+        let starts = try String(contentsOf: home.appending(path: "starts"), encoding: .utf8)
+        #expect(starts.split(separator: "\n").count == 3)
+    }
+
     @Test func eofInvalidatesSnapshotBeforeReconnect() async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }

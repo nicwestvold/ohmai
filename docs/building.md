@@ -26,7 +26,7 @@ app="$PWD/build/observer/Build/Products/Debug/ohmai.app"
 OHMAI_TEST_CLI="$app/Contents/MacOS/ohmai-observer" swift test --package-path Packages/OhmaiCore --filter OhmaiObserverTests
 ```
 
-The comparison is off by default. To use it during development, quit other Debug copies first. For a disposable session, set up all three provider directories under a single temporary home and use a scratch ledger.
+The bundled Debug app runs the same observer path as Release by default. For Swift alone use `defaults write com.westvold.ohmai.debug disableRustObserver -bool true` and relaunch. Delete that key to restore the observer. The comparison is off by default. To use it during development, quit other Debug copies first. For a disposable session, set up all three provider directories under a single temporary home and use a scratch ledger.
 
 ```sh
 demo=$(mktemp -d)
@@ -38,7 +38,7 @@ OHMAI_USAGE_HOME="$demo" OHMAI_LEDGER_DB="$demo/ledger.sqlite" \
 OHMAI_COMPARE_CLI=1 "$app/Contents/MacOS/ohmai"
 ```
 
-In Console, filter on subsystem `com.westvold.ohmai.debug` and category `observer`. See [diagnostic counts and limitations](cli.md#evaluate-mac-integration). The client rejects mixed scratch roots. With no overrides, launching the comparison build with `OHMAI_COMPARE_CLI=1` selects normal live observation. Leave that variable unset to run Swift alone.
+In Console, filter on subsystem `com.westvold.ohmai.debug` and category `observer`. See [diagnostic counts and limitations](cli.md#evaluate-mac-integration). The client rejects mixed scratch roots. With no overrides, launching the comparison build with `OHMAI_COMPARE_CLI=1` selects normal live observation. Leave that variable unset for the integrated path.
 
 ## Measure the three observation configurations
 

@@ -10,7 +10,10 @@ public final class WatchClient {
     private let home: URL
     private let timeout: Duration
     private let retry: Duration
-    private var failures = 0
+    // A child can become ready and then crash on the same input every launch.
+    // Keep a bounded history across snapshots and deliberate wake restarts.
+    private var failures: [ContinuousClock.Instant] = []
+    public private(set) var exhausted = false
     private var task: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var process: Process?
@@ -27,7 +30,7 @@ public final class WatchClient {
     isolated deinit { stop() }
 
     public func start() {
-        guard task == nil else { return }
+        guard !exhausted, task == nil else { return }
         let child = Process()
         child.executableURL = executable
         child.arguments = ["watch", "--json"]
@@ -53,7 +56,6 @@ public final class WatchClient {
                 if lastFrame.duration(to: .now) >= timeout { break }
                 lastFrame = .now
                 if let snapshot {
-                    failures = 0
                     onSnapshot?(snapshot, child.processIdentifier)
                 }
             }
@@ -86,17 +88,21 @@ public final class WatchClient {
     }
 
     public func restart() {
+        guard !exhausted else { return }
         stop()
-        failures = 0
         onSnapshot?(nil, nil)
         start()
     }
 
     private func disconnected() {
         stop()
+        let now = ContinuousClock.now
+        failures.removeAll { $0.duration(to: now) >= .seconds(120) }
+        failures.append(now)
+        exhausted = failures.count >= 3
         onSnapshot?(nil, nil)
-        let delay = min(.seconds(60), retry * (1 << failures))
-        failures = min(failures + 1, 4)
+        guard !exhausted else { return }
+        let delay = retry * failures.count
         task = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }

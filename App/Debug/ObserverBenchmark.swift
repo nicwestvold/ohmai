@@ -19,14 +19,16 @@ enum ObserverBenchmark: String {
               env["OHMAI_CODEX_SESSIONS_DIR"] == root + "/.codex/sessions",
               env["OHMAI_PI_STATUS_DIR"] == root + "/Library/Application Support/ohmai/pi",
               env["OHMAI_LEDGER_DB"] == root + "/usage.sqlite",
-              (env["OHMAI_COMPARE_CLI"] == "1") == (mode != .swift)
+              (env["OHMAI_COMPARE_CLI"] == "1") == (mode == .both)
         else { exit(2) }
         return mode
     }()
 
     static func makeModel() -> AppModel {
         guard mode != nil else { return AppModel() }
-        let store = PrefsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        defaults.register(defaults: ["disableRustObserver": mode == .swift])
+        let store = PrefsStore(defaults: defaults)
         return AppModel(
             prefsStore: store, assertions: AssertionManager(assertions: FakePower()),
             lidSession: LidSession(client: FakeLid()))

@@ -34,10 +34,10 @@ final class AppModel {
     private(set) var assertionError: AssertionError?
 
     #if DEBUG
-    @ObservationIgnored private let comparison = CLIComparison.make()
+    @ObservationIgnored private var comparison: ObserverComparison?
     #endif
     @ObservationIgnored private let assertions: AssertionManager
-    @ObservationIgnored private let observer = AppModel.makeObserver()
+    @ObservationIgnored private var observer: WatchClient?
     @ObservationIgnored private var snapshot: WatchSnapshot?
     @ObservationIgnored private var disconnected = false
     @ObservationIgnored private var adapters: [Agent: any SessionAdapter] = [:]
@@ -45,7 +45,8 @@ final class AppModel {
 
     private static func makeObserver() -> WatchClient? {
         #if DEBUG
-        guard ObserverBenchmark.mode == .rust, let config = CLIComparison.configuration() else { return nil }
+        guard ProcessInfo.processInfo.environment["OHMAI_COMPARE_CLI"] != "1",
+              let config = CLIComparison.configuration() else { return nil }
         return WatchClient(executable: config.executable, home: config.home)
         #else
         let binary = Bundle.main.bundleURL.appending(path: "Contents/MacOS/ohmai-observer")
@@ -103,11 +104,25 @@ final class AppModel {
                 self?.resumeObservation()
             }
         }
+        if !prefsStore.disableRustObserver {
+            observer = Self.makeObserver()
+            #if DEBUG
+            comparison = CLIComparison.make()
+            #endif
+        }
         if let observer {
             observer.onSnapshot = { [weak self] snapshot, pid in
                 guard let self else { return }
                 self.snapshot = snapshot
-                if snapshot == nil && !disconnected {
+                if self.observer?.exhausted == true {
+                    // Stop retrying for this app launch, including after sleep.
+                    self.observer = nil
+                    if !disconnected {
+                        adapters.removeAll()
+                        leaseBook = LeaseBook()
+                    }
+                    refreshSessions()
+                } else if snapshot == nil && !disconnected {
                     // Never keep a lease from a dead child. If the retry also
                     // fails, use fresh Swift scans until the next ready frame.
                     adapters.removeAll()
@@ -118,7 +133,10 @@ final class AppModel {
                 }
                 disconnected = snapshot == nil
                 #if DEBUG
-                ObserverBenchmark.emit(snapshot == nil ? "lost" : "rust", leaseBook, child: pid)
+                if ObserverBenchmark.mode == .rust {
+                    ObserverBenchmark.emit(self.observer == nil ? "fallback" : snapshot == nil ? "lost" : "rust",
+                                           leaseBook, child: pid)
+                }
                 #endif
             }
             observer.start()

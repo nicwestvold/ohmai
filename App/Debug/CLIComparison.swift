@@ -9,10 +9,8 @@ enum CLIComparison {
 
     static func configuration() -> (executable: URL, home: URL)? {
         let env = ProcessInfo.processInfo.environment
-        guard env["OHMAI_COMPARE_CLI"] == "1" else { return nil }
         let executable = Bundle.main.bundleURL.appending(path: "Contents/MacOS/ohmai-observer")
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-            log.error("Comparison disabled. Build the Debug app with the bundled observer.")
             return nil
         }
 
@@ -36,7 +34,7 @@ enum CLIComparison {
     }
 
     static func make() -> ObserverComparison? {
-        guard ObserverBenchmark.mode != .rust, let config = configuration() else { return nil }
+        guard ProcessInfo.processInfo.environment["OHMAI_COMPARE_CLI"] == "1", let config = configuration() else { return nil }
         return ObserverComparison(executable: config.executable, home: config.home) { reports in
             guard let reports else {
                 log.notice("Observer disconnected. Awaiting a fresh snapshot.")
