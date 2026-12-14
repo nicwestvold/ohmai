@@ -90,6 +90,8 @@ pub struct Watch {
     events: Receiver<Option<PathBuf>>,
     #[cfg(unix)]
     server: Option<crate::codex::server::Listener>,
+    #[cfg(target_os = "macos")]
+    exits: Option<crate::exits::Exits>,
     connected: Option<bool>,
     notifications: Option<Notifications>,
     tick: Instant,
@@ -112,7 +114,18 @@ impl Observer {
         #[cfg(not(unix))]
         let connected = None;
         let current = self.snapshot(SystemTime::now());
+        #[cfg(target_os = "macos")]
+        let exits = if matches!(self.sources, Sources::Live { .. }) {
+            crate::exits::Exits::new(tx.clone()).map(|mut listener| {
+                listener.track(&current, false);
+                listener
+            })
+        } else {
+            None
+        };
         Watch {
+            #[cfg(target_os = "macos")]
+            exits,
             observer: self,
             tx,
             events,
@@ -147,7 +160,9 @@ impl Watch {
         let mut reset = false;
         let mut overflow = false;
         if let Ok(event) = self.events.recv_timeout(timeout) {
-            std::thread::sleep(COALESCE);
+            if event.is_some() {
+                std::thread::sleep(COALESCE);
+            }
             changed.extend(
                 std::iter::once(event)
                     .chain(self.events.try_iter().take(QUEUE))
@@ -160,9 +175,19 @@ impl Watch {
             changed.dedup();
             reset = changed.iter().any(|p| p.as_os_str().is_empty());
         }
-        let tick = self.tick.elapsed() >= TICK;
-        if tick {
+        #[cfg(target_os = "macos")]
+        let exited = self
+            .exits
+            .as_ref()
+            .is_some_and(|listener| listener.take_pending());
+        #[cfg(not(target_os = "macos"))]
+        let exited = false;
+        let scheduled = self.tick.elapsed() >= TICK;
+        if scheduled {
             self.tick = Instant::now();
+        }
+        let tick = scheduled || exited;
+        if tick {
             self.observer.codex.invalidate_writers();
             #[cfg(unix)]
             if let Some(server) = &mut self.server {
@@ -290,6 +315,12 @@ impl Watch {
             let connected = Some(server.connected());
             updated |= self.connected != connected;
             self.connected = connected;
+        }
+        #[cfg(target_os = "macos")]
+        if (updated || exited)
+            && let Some(listener) = &mut self.exits
+        {
+            listener.track(&self.current, exited);
         }
         updated || reset
     }

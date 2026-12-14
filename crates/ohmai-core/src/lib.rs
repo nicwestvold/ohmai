@@ -3,6 +3,8 @@
 
 pub mod claude;
 pub mod codex;
+#[cfg(target_os = "macos")]
+mod exits;
 mod model;
 pub mod pi;
 mod process;
