@@ -123,19 +123,20 @@ private extension WatchSnapshot.Session {
 
         if agent == .codex {
             let key = SessionKey(agent: .codex, sessionId: id, pid: 0)
-            let observe = { (observed: SessionRow.Observed, start: Date?, creates: Bool) in
+            let observe = { (observed: SessionRow.Observed, start: Date?, creates: Bool, until: Date?) in
                 Reading.observe(SessionObservation(
-                    key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd),
-                    createsRow: creates)
+                    key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd,
+                    until: until), createsRow: creates)
             }
             switch turn {
             case "open" where liveness == "alive":
-                return stale ? observe(.quiet, evidence, true) : observe(.working, since, true)
+                return stale ? observe(.quiet, evidence, true, nil) : observe(.working, since, true, nil)
             case "open":
                 // No writer found this time: not proof the session ended.
                 return .unconfirm(key)
             case "completed", "interrupted":
-                return stale ? nil : observe(.idle, evidence, false)
+                // No update may come when it ages out, so the row carries its own deadline.
+                return stale ? nil : observe(.idle, evidence, false, evidence.map { $0.addingTimeInterval(quietLimit) })
             default:
                 return nil
             }

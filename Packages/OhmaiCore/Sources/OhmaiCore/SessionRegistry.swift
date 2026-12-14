@@ -60,11 +60,14 @@ public struct SessionObservation: Sendable, Equatable {
     public let since: Date?
     public let evidence: Date?
     public let project: String?
+    /// For a reading the source won't refresh: drop the row then unless seen again.
+    public let until: Date?
 
     public init(
         key: SessionKey, observed: SessionRow.Observed, at: Date, since: Date? = nil,
-        evidence: Date? = nil, project: String? = nil
+        evidence: Date? = nil, project: String? = nil, until: Date? = nil
     ) {
+        self.until = until
         self.key = key
         self.observed = observed
         self.at = at
@@ -117,7 +120,7 @@ public struct SessionRegistry: Sendable, Equatable {
             rowsByKey[key] = SessionRow(
                 key: key, observed: observation.observed, since: since, condition: .current,
                 conditionSince: at, lastObservedAt: at, lastEvidenceAt: evidence,
-                project: observation.project, heldUntil: nil)
+                project: observation.project, heldUntil: observation.until)
             enforceBounds()
             return
         }
@@ -135,7 +138,7 @@ public struct SessionRegistry: Sendable, Equatable {
         row.lastObservedAt = at
         row.lastEvidenceAt = [row.lastEvidenceAt, evidence].compactMap { $0 }.max()
         if let project = observation.project { row.project = project }
-        row.heldUntil = nil
+        row.heldUntil = observation.until
         rowsByKey[key] = row
     }
 

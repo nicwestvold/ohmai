@@ -109,6 +109,12 @@ struct RegistryProjectionTests {
         project(done, into: &registry, at: now.addingTimeInterval(30))
         #expect(registry.rows.first?.observed == .idle)
         #expect(registry.rows.first?.isCurrent == true)
+        // It leaves at the quiet limit even if no snapshot arrives then.
+        let deadline = Date(timeIntervalSince1970: 9999).addingTimeInterval(quiet)
+        #expect(registry.nextDeadline == deadline)
+        var untouched = registry
+        untouched.prune(now: deadline)
+        #expect(untouched.rows.isEmpty)
 
         // Past the quiet limit it drops out, and a finished session just leaves.
         project(done, into: &registry, at: now.addingTimeInterval(quiet + 60))
