@@ -176,6 +176,7 @@ class World:
         self.claude_session("marketing-site", "waiting", 3)
         self.codex_turn("ml-pipeline", 6)
         self.pi_session("dotfiles", "busy", 2)
+        self.claude_session("release-notes", "idle", 21)
 
         month = self.now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         last = (month - timedelta(days=1)).replace(day=1)

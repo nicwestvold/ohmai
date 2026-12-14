@@ -12,7 +12,7 @@ struct MenuContent: View {
                 .padding(.top, 14)
                 .padding(.bottom, 12)
 
-            if !model.leaseBook.leases.isEmpty {
+            if !model.registry.rows.isEmpty {
                 running
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
@@ -71,9 +71,9 @@ struct MenuContent: View {
 
     /// What your agents are doing, in words.
     private var title: String {
-        let leases = model.leaseBook.leases
-        let waiting = leases.filter { !$0.isBusy }.count
-        let busy = leases.count - waiting
+        let rows = model.registry.rows
+        let waiting = rows.filter(\.needsUser).count
+        let busy = rows.filter { $0.isCurrent && $0.observed == .working }.count
         switch (busy, waiting) {
         case (0, 0): return "All quiet"
         case (_, 0): return busy == 1 ? "1 agent working" : "\(busy) agents working"
@@ -86,19 +86,30 @@ struct MenuContent: View {
     /// Settings → Advanced.
     private var subtitle: String {
         let agents = Agent.allCases.filter { agent in
-            model.leaseBook.leases.contains { $0.session.agent == agent }
+            model.registry.rows.contains { $0.key.agent == agent && !$0.hasEnded }
         }
         return agents.isEmpty ? "No agents running" : agents.map(\.displayName).joined(separator: " · ")
     }
 
     // MARK: - Running
 
+    /// A menu, not a list: the rest are summarized.
+    private static let maxRows = 10
+
     private var running: some View {
+        let rows = model.registry.rows
         // Minute resolution: second-by-second counting is noise in a menu.
-        TimelineView(.everyMinute) { context in
-            VStack(spacing: 2) {
-                ForEach(model.leaseBook.leases, id: \.session) { lease in
-                    LeaseRow(lease: lease, now: context.date)
+        return TimelineView(.everyMinute) { context in
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(rows.prefix(Self.maxRows), id: \.key) { row in
+                    SessionRowView(row: row, now: context.date)
+                }
+                if rows.count > Self.maxRows {
+                    Text("and \(rows.count - Self.maxRows) more")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 2)
                 }
             }
         }
@@ -140,53 +151,97 @@ struct MenuContent: View {
 }
 
 /// One session: the project first (that's what you recognize), the agent beneath it.
-private struct LeaseRow: View {
-    let lease: Lease
+private struct SessionRowView: View {
+    let row: SessionRow
     let now: Date
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             Circle()
-                .fill(lease.session.agent.color)
+                .fill(row.key.agent.color)
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
                 Text(project)
                     .fontWeight(.medium)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(lease.session.agent.displayName)
+                Text(row.key.agent.displayName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             status
         }
+        .opacity(isBackground ? 0.55 : 1)
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .background {
-            if !lease.isBusy {
+            if row.needsUser {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.waiting.opacity(0.12))
             }
         }
+        .help(help)
+    }
+
+    /// Finished, ended and unconfirmed sessions sit back: nothing to do there.
+    private var isBackground: Bool {
+        !row.isCurrent || row.observed == .idle
     }
 
     private var project: String {
-        lease.project.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Unknown project"
+        row.project.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Unknown project"
     }
 
     @ViewBuilder
     private var status: some View {
-        let elapsed = Self.compact(now.timeIntervalSince(lease.activitySince))
-        if lease.isBusy {
-            Text("working · \(elapsed)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-        } else {
-            Label("needs you · \(elapsed)", systemImage: "hourglass")
+        if row.needsUser {
+            Label("needs you · \(Self.compact(now.timeIntervalSince(row.since)))", systemImage: "hourglass")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(Theme.waiting)
                 .monospacedDigit()
+        } else {
+            Text(label)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+    }
+
+    private var label: String {
+        let elapsed = Self.compact(now.timeIntervalSince(row.since))
+        switch row.condition {
+        case .ended(let reason):
+            let ago = Self.compact(now.timeIntervalSince(row.conditionSince))
+            return reason == .exited ? "exited · \(ago)" : "ended · \(ago)"
+        case .unconfirmed:
+            return "unconfirmed"
+        case .current:
+            switch row.observed {
+            case .working: return "working · \(elapsed)"
+            case .waiting: return "needs you · \(elapsed)"
+            case .quiet: return "quiet · \(elapsed)"
+            case .idle: return "done · \(elapsed)"
+            }
+        }
+    }
+
+    private var help: String {
+        switch row.condition {
+        case .current:
+            row.observed == .quiet ? "Busy, but no sign of work for a while" : ""
+        case .unconfirmed:
+            "Can't check this session right now. Last seen \(Self.describe(row.observed))."
+        case .ended:
+            "Was \(Self.describe(row.observed)) when it ended."
+        }
+    }
+
+    private static func describe(_ observed: SessionRow.Observed) -> String {
+        switch observed {
+        case .working: "working"
+        case .waiting: "waiting for you"
+        case .idle: "done"
+        case .quiet: "quiet"
         }
     }
 
