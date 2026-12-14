@@ -24,7 +24,7 @@
 
 - **See every agent.** Which sessions are working, which need you, and for how long.
 - **Know what you're spending.** Tokens and estimated cost per agent this month, against the same days last month.
-- **Nothing leaves your Mac.** ohmai makes no network requests, and reads only usage numbers, never what you or the agents wrote.
+- **Nothing leaves your Mac.** ohmai and its bundled session observer make no network requests. They extract usage numbers and session metadata locally. They never store, log or display message content. [How detection works](docs/install.md#privacy)
 
 <p align="center">
   <img src="docs/images/faces.svg" alt="The menu bar face: eyes shut when idle, awake while an agent works, with a dot when one needs you">
