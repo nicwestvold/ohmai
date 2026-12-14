@@ -45,10 +45,13 @@ if git tag --list "build-*" | sed 's/build-//' | awk -v b="$BUILD" '$1 >= b {fou
   fail "build number ${BUILD} isn't higher than an existing build-* tag; bump CURRENT_PROJECT_VERSION in Config/Shared.xcconfig"
 fi
 
+step "Building the universal session observer"
+scripts/build-observer.sh arm64 x86_64
+
 step "Archiving (Release)"
 xcodebuild -project ohmai.xcodeproj -scheme ohmai -configuration Release \
   -archivePath "$OUT/ohmai.xcarchive" -derivedDataPath build/release-derived \
-  archive -quiet
+  OHMAI_EMBED_OBSERVER=YES archive -quiet
 
 step "Exporting with Developer ID"
 cat > "$OUT/ExportOptions.plist" <<EOF
@@ -65,10 +68,15 @@ xcodebuild -exportArchive -archivePath "$OUT/ohmai.xcarchive" \
   -exportOptionsPlist "$OUT/ExportOptions.plist" -exportPath "$OUT/export" -quiet
 APP="$OUT/export/ohmai.app"
 HELPER="$APP/Contents/MacOS/ohmai-lidhelper"
+OBSERVER="$APP/Contents/MacOS/ohmai-observer"
 
 step "Verifying signatures"
 codesign --verify --deep --strict --verbose=1 "$APP"
-for bin in "$APP" "$HELPER"; do
+[[ -x "$OBSERVER" ]] || fail "session observer missing"
+for arch in arm64 x86_64; do
+  lipo "$OBSERVER" -verify_arch "$arch" || fail "session observer lacks $arch"
+done
+for bin in "$APP" "$HELPER" "$OBSERVER"; do
   info=$(codesign -dvv "$bin" 2>&1)
   grep -q "Authority=Developer ID Application" <<<"$info" || fail "$bin isn't signed with Developer ID"
   grep -q "TeamIdentifier=${TEAM}" <<<"$info" || fail "$bin has the wrong team"
@@ -78,7 +86,7 @@ for bin in "$APP" "$HELPER"; do
   fi
 done
 [[ -f "$APP/Contents/Library/LaunchDaemons/com.westvold.ohmai.lidhelper.plist" ]] || fail "lid helper launchd plist missing"
-echo "signatures OK: app and lid helper, Developer ID, team ${TEAM}, hardened runtime"
+echo "signatures OK: app, session observer and lid helper, Developer ID, team ${TEAM}, hardened runtime"
 
 if [[ $NOTARIZE == 0 ]]; then
   step "Skipping notarization (--no-notarize)"

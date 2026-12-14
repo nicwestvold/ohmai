@@ -18,7 +18,7 @@ mise run build        # generates ohmai.xcodeproj and builds Debug
 
 ## Compare the Swift adapters and Rust observer
 
-Ordinary Debug and Release builds require no Rust installation. With the Rust dependencies already cached, the following builds a separate Debug app and tests its bundled observer against synthetic inputs. The test never launches the menu bar UI or requests power assertions.
+Plain Xcode builds and `mise run build` use Swift alone. Release archives made by the release script include Rust. With the Rust dependencies already cached, the following builds a separate Debug app and tests its bundled observer against synthetic inputs. The test never launches the menu bar UI or requests power assertions.
 
 ```sh
 mise run build-observer
@@ -50,9 +50,9 @@ python3 scripts/check-observers.py
 
 This launches the same Debug menu bar app three times, sequentially. Each trial has a fresh temporary home, synthetic status files and rollouts, isolated preferences, a scratch Swift usage ledger and fake power and lid interfaces. No real sleep or power setting changes are needed. The CLI importer stays disabled. Use `--modes swift both rust` to select the order or a subset and `--idle 5` for a quick smoke test. Each default trial waits two seconds for startup to settle and samples one minute of idle time.
 
-- `swift` starts the shipping Swift adapters.
+- `swift` starts the Swift adapters alone.
 - `both` runs Swift and the bundled CLI in parallel. Swift drives the menu.
-- `rust` leaves the Swift session adapters stopped. The CLI feeds an experimental, synthetic-only menu preview. The Swift UI, policy, fake assertions and Swift usage importer still run.
+- `rust` uses the release observation path, including per-provider fallback. It also tests long waits, transcript activity, incomplete reports and recovery from a suspended child.
 
 The harness verifies Claude and Pi state transitions, two processes sharing a session and project, an old start timestamp simulating PID reuse, quiet status, clean exit, crash, Codex completion and interruption, truncation and same-size replacement. It invokes the wake handler directly, terminates the observer, and requires a fresh child and restored state. It fails on missed transitions and status process exits taking over one second. The benchmark uses aggregate counts, with exact identity checks covered in the Swift suite.
 
@@ -67,6 +67,8 @@ To sign with your own Apple team, copy `Config/Local.xcconfig.example` to `Confi
 `mise run readme-shots` regenerates the images in `docs/images/` from a Debug build. It renders the app against a made-up demo world (fake projects, sessions and usage, in a temp folder), so nothing from your own machine ends up in them. Needs `brew install librsvg`.
 
 ## Releases
+
+For universal releases install both Mac targets once with `rustup target add aarch64-apple-darwin x86_64-apple-darwin` and populate the Cargo cache with `cargo fetch --locked`. The release script builds both slices offline. `mise run release-check` signs and verifies the app, observer and lid helper locally. End users need only the app bundle.
 
 `mise run release` archives, signs with Developer ID, notarizes and staples the app, then builds a signed, notarized and stapled disk image (see `scripts/release.sh` and [updates.md](updates.md)). `mise run publish` attaches it to a GitHub release.
 

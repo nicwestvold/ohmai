@@ -67,16 +67,19 @@ targets:
           destination: executables
 
     postBuildScripts:
-      - name: Bundle optional Debug observer
+      - name: Bundle session observer
         basedOnDependencyAnalysis: false
         showEnvVars: false
         script: |
           set -eu
           dst="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/ohmai-observer"
-          if [ "$CONFIGURATION" = "Debug" ] && [ "${OHMAI_EMBED_OBSERVER:-NO}" = "YES" ]; then
-            /usr/bin/install -m 755 "$SRCROOT/target/release/ohmai" "$dst"
+          if [ "${OHMAI_EMBED_OBSERVER:-NO}" = "YES" ]; then
+            /usr/bin/install -m 755 "$SRCROOT/target/ohmai-observer" "$dst"
             if [ "$CODE_SIGNING_ALLOWED" = "YES" ]; then
-              /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --timestamp=none "$dst"
+              timestamp=--timestamp=none
+              if [ "$CONFIGURATION" = "Release" ]; then timestamp=--timestamp; fi
+              /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime "$timestamp" \
+                --identifier "$PRODUCT_BUNDLE_IDENTIFIER.observer" "$dst"
             fi
           else
             rm -f "$dst"

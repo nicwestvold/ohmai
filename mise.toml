@@ -22,10 +22,10 @@ depends = ["project"]
 run = "xcodebuild -project ohmai.xcodeproj -scheme ohmai -configuration Debug -derivedDataPath build build"
 
 [tasks.build-observer]
-description = "Bundle the experimental Rust observer in a separate Debug app"
+description = "Bundle the Rust observer in a separate Debug app"
 depends = ["project"]
 run = """
-RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build" CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release --locked --offline -p ohmai-cli
+scripts/build-observer.sh "$(uname -m)"
 xcodebuild -project ohmai.xcodeproj -scheme ohmai -configuration Debug -derivedDataPath build/observer OHMAI_EMBED_OBSERVER=YES build
 """
 

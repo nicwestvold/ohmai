@@ -22,8 +22,8 @@ Verified 2026-11-14, builds 5 → 6 → 7:
 
 `scripts/release.sh` (`mise run release`; `mise run release-check` stops before uploading to Apple):
 
-1. archive
-2. Developer ID sign (app + helper, hardened runtime), verified: team, runtime flag, no `get-task-allow`, helper plist present
+1. build the bundled session observer for Intel and Apple silicon, then archive the app
+2. Developer ID sign (app, observer and helper, hardened runtime), verified: team, runtime flag, no `get-task-allow`, helper plist present
 3. notarize (`notarytool --keychain-profile ohmai-notary`) + staple + Gatekeeper check. First accepted build: 0.1.0 (1), 2026-11-14.
 4. disk image (`.dmg` with an Applications shortcut), itself signed, notarized and stapled (+ SHA-256). Releases were zips up to build 11.
 
