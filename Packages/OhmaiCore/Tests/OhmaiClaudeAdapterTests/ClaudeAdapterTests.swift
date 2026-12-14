@@ -139,20 +139,20 @@ struct ClaudeSessionScannerTests {
         let scanner = scanner(dead)
         #expect(scanner.scan(files: [try fixture("busy")], previous: [:], now: now).events.isEmpty)
         let result = scanner.scan(files: [try fixture("busy")], previous: [key: .busy], now: now)
-        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now)])
+        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .exited)])
         #expect(result.live.isEmpty)
     }
 
     @Test func removedFileIsGone() {
         let result = scanner(alive).scan(files: [], previous: [key: .busy], now: now)
-        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now)])
+        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .exited)])
     }
 
     @Test func reusedPidIsNotTheSession() throws {
         // Same pid, but the kernel says this process started an hour later.
         let reused = FakeInspector(processes: [fixturePid: fixtureProcessStart.addingTimeInterval(3600)])
         let result = scanner(reused).scan(files: [try fixture("busy")], previous: [key: .busy], now: now)
-        #expect(result.events.map(\.activity) == [.gone])
+        #expect(result.events.map(\.reason) == [.exited])
     }
 
     @Test func reusedPidDetectedFromStartedAtWhenProcStartMissing() throws {
@@ -165,7 +165,7 @@ struct ClaudeSessionScannerTests {
     @Test func unknownStatusEmitsNothingAndReleasesKnownSession() throws {
         let data = try edited("busy") { $0["status"] = "pondering" }
         let result = scanner(alive).scan(files: [data], previous: [key: .busy], now: now)
-        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now)])
+        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .unrecognized)])
         #expect(result.unknownStatuses == ["pondering"])
     }
 
@@ -173,7 +173,7 @@ struct ClaudeSessionScannerTests {
         // `/clear` or `/resume` swaps the session id while the process lives on.
         let data = try edited("busy") { $0["sessionId"] = "00000000-0000-4000-8000-000000000002" }
         let result = scanner(alive).scan(files: [data], previous: [key: .busy], now: now)
-        #expect(result.events.map(\.activity) == [.busy, .gone])
+        #expect(result.events.map(\.activity) == [.busy, .gone] && result.events.last?.reason == .exited)
         #expect(result.events.last?.session == key)
     }
 
@@ -210,7 +210,7 @@ struct QuietLimitTests {
         let data = try edited("busy") { $0["statusUpdatedAt"] = (now.timeIntervalSince1970 - 7200) * 1000 }
         let quiet = FakeTranscripts(writes: [fixtureSession: longAgo])
         let result = scanner(alive, quiet).scan(files: [data], previous: [key: .busy], now: now, quietLimit: 3600)
-        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now)])
+        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .quiet)])
         #expect(result.quiet == [key])
     }
 

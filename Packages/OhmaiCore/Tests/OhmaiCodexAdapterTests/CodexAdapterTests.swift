@@ -130,13 +130,13 @@ struct CodexActivityRuleTests {
         let result = CodexActivityRule.evaluate(
             tracked: try tracked("open-turn", modified: now), liveness: [path: .dead],
             previous: [key], now: now, quietLimit: 3600)
-        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now)])
+        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .exited)])
     }
 
     @Test func closedTurnReleases() throws {
         let result = CodexActivityRule.evaluate(
             tracked: try tracked("complete", modified: now), liveness: [:], previous: [key], now: now, quietLimit: 3600)
-        #expect(result.events.map(\.activity) == [.gone])
+        #expect(result.events.map(\.reason) == [.finished])
     }
 
     @Test func openButSilentPastQuietLimitReleases() throws {
@@ -145,7 +145,7 @@ struct CodexActivityRuleTests {
         let result = CodexActivityRule.evaluate(
             tracked: try tracked("open-turn", modified: now), liveness: [path: .unknown],
             previous: [key], now: later, quietLimit: 3600)
-        #expect(result.events.map(\.activity) == [.gone])
+        #expect(result.events.map(\.reason) == [.quiet])
     }
 
     @Test func busyIsReEmittedEachEvaluationToRenew() throws {

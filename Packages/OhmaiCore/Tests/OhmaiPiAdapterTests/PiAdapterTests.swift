@@ -78,7 +78,7 @@ struct PiScanTests {
     }
 
     @Test func deadPidIsGone() throws {
-        #expect(try scan(["busy"], alive: false, previous: [key: .busy]).events.map(\.activity) == [.gone])
+        #expect(try scan(["busy"], alive: false, previous: [key: .busy]).events.map(\.reason) == [.exited])
     }
 
     @Test func silentPastQuietLimitIsReleased() throws {

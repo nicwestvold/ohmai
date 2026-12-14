@@ -83,6 +83,7 @@ public struct StatusRecordScanner: Sendable {
         var result = Result()
         var projects: [SessionKey: String] = [:]
         var since: [SessionKey: Date] = [:]
+        var unrecognized = Set<SessionKey>()
 
         for record in records {
             let key = record.key
@@ -108,6 +109,7 @@ public struct StatusRecordScanner: Sendable {
             case .unknown(let raw):
                 // Never busy. A tracked session drops out of `live` and gets `gone` below.
                 result.unknownStatuses.insert(raw ?? "<missing>")
+                unrecognized.insert(key)
                 continue
             }
             // If two records claim one key, keep the busiest reading.
@@ -121,7 +123,10 @@ public struct StatusRecordScanner: Sendable {
             result.events.append(ActivityEvent(session: key, activity: activity, at: now, project: projects[key], since: since[key]))
         }
         for key in previous.keys.sorted(by: { $0.sessionId < $1.sessionId }) where result.live[key] == nil {
-            result.events.append(ActivityEvent(session: key, activity: .gone, at: now))
+            // A missing record or a failed identity check both mean the process is gone.
+            let reason: GoneReason = result.quiet.contains(key) ? .quiet
+                : unrecognized.contains(key) ? .unrecognized : .exited
+            result.events.append(ActivityEvent(session: key, activity: .gone, at: now, reason: reason))
         }
         return result
     }
