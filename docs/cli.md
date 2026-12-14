@@ -139,3 +139,11 @@ The signed candidate was archived from `6251b47`. Developer ID checks passed for
 The integrated Debug harness found that an older replacement file could leave the preceding lease active. After the fix, `python3 scripts/check-observers.py --idle 65 --modes rust` passed all transitions. A 20-minute wait and a busy session with a recent transcript write stayed on Rust. Only Claude switched to Swift during a partial Claude report. The third forced failure switched the app to Swift through simulated wake. In a separate native watch run, a full check renewed process evidence after 60 seconds while the original wait timestamp survived eleven heartbeats.
 
 The app and observer together measured 19.78 MiB at the start of the idle interval, 19.88 MiB at the end, 0.185% of one core during idle and 20.77 MiB peak sampled footprint. Median transition latency was 218 ms. These are short synthetic measurements. The Intel slice could not execute on this host. Intel hardware, extended idle and workday measurements, and real sleep/wake remain open before public release.
+
+### Release candidate checks on Apple silicon, 2026-12-14
+
+Back-to-back runs of `python3 scripts/check-observers.py --idle 60` measured idle CPU at 0.047% for Swift alone and 0.063% to 0.073% for the app and observer together. The earlier 0.185% came from a single run with a different idle period. All transitions passed after a fix: within one process check, the transcript lookup cache could reuse a status timestamp after the status file was rewritten with older evidence.
+
+The observer alone, in app mode with a synthetic home, used about 0.02% of one core with no sessions, 0.05% with 40 recent rollouts and three idle Claude sessions, and 0.1% with an open Codex turn and a live writer on a Mac running about 1,400 processes. The open-turn cost comes from sampling writable descriptors every health check. A slower sample would delay new Codex sessions, so it stays at five seconds.
+
+Release builds verify that `ohmai-observer` satisfies `anchor apple generic`, the identifier `<bundle id>.observer` and the app's team before launching it. The check accepted the signed build 14 observer in about 30 ms and rejected a different team. Intel hardware, extended idle and workday use, and real sleep/wake remain open.
