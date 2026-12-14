@@ -9,6 +9,9 @@ import OhmaiLidXPC
 import OhmaiCore
 import OhmaiPower
 import OhmaiObserver
+import os
+
+private let observerLog = Logger(subsystem: "com.westvold.ohmai", category: "observer")
 
 /// What the 16px menu bar icon shows.
 enum MenuBarIconState: Equatable {
@@ -51,6 +54,15 @@ final class AppModel {
         #else
         let binary = Bundle.main.bundleURL.appending(path: "Contents/MacOS/ohmai-observer")
         guard FileManager.default.isExecutableFile(atPath: binary.path) else { return nil }
+        // Same team as the app (`OHMAI_TEAM_ID`), so builds from source can use their own.
+        let team = Bundle.main.object(forInfoDictionaryKey: "OHMAITeamID") as? String ?? ""
+        let identifier = (Bundle.main.bundleIdentifier ?? "") + ".observer"
+        guard let requirement = ObserverSignature.requirement(identifier: identifier, team: team),
+              ObserverSignature.isTrusted(binary, requirement: requirement)
+        else {
+            observerLog.error("Bundled session observer failed its signature check; using Swift adapters")
+            return nil
+        }
         return WatchClient(executable: binary, home: FileManager.default.homeDirectoryForCurrentUser)
         #endif
     }

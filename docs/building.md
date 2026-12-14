@@ -62,7 +62,7 @@ Each trial prints JSON. Startup measures process launch to observation readiness
 
 ## Signing
 
-To sign with your own Apple team, copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and set `OHMAI_TEAM_ID`. The lid helper's caller check is built from that value.
+To sign with your own Apple team, copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and set `OHMAI_TEAM_ID`. The lid helper's caller check is built from that value. So is the app's check of the bundled session observer: a Release build launches `ohmai-observer` only if it carries a valid Apple-issued signature from that team with the identifier `<bundle id>.observer`. An unsigned, ad-hoc signed or mismatched observer is refused and the app uses its Swift adapters.
 
 ## README images
 
