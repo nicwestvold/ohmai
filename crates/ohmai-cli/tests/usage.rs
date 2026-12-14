@@ -224,3 +224,32 @@ fn simultaneous_first_imports_share_one_ledger() {
     }
     assert_eq!(report(home, SINCE, false)["total"]["tokens"], 1);
 }
+
+#[test]
+fn app_owned_watch_never_creates_a_second_ledger() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::Stdio,
+    };
+    let tmp = tempdir().unwrap();
+    let home = tmp.path();
+    let mut child = cli(home)
+        .args(["watch", "--json"])
+        .env("OHMAI_WATCH_USAGE", "0")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reader = BufReader::new(child.stdout.take().unwrap());
+    let events: Vec<_> = reader.lines().take(3).collect();
+    let _ = child.kill();
+    child.wait().unwrap();
+    let kinds: Vec<_> = events
+        .into_iter()
+        .map(|line| {
+            let data: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            data["event"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(kinds, ["snapshot", "ready", "heartbeat"]);
+    assert!(!home.join(DB).exists());
+}

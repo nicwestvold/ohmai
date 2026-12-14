@@ -220,7 +220,11 @@ pub fn watch(
             continue;
         }
         // Flush the initial snapshot and readiness before starting any accounting.
-        if stream.current().mode == Mode::Live && matches!(event, "snapshot" | "ready") {
+        // The Mac app already has its own importer during side-by-side evaluation.
+        if stream.current().mode == Mode::Live
+            && matches!(event, "snapshot" | "ready")
+            && std::env::var_os("OHMAI_WATCH_USAGE").as_deref() != Some(std::ffi::OsStr::new("0"))
+        {
             _collector = ohmai_usage::Config::local().and_then(|c| ohmai_usage::collect(c).ok());
             if _collector.is_none() {
                 eprintln!("ohmai: usage collection unavailable, session observation continues");

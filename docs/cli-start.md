@@ -25,7 +25,7 @@ target/release/ohmai watch --codex-server --json
 
 ## Usage and estimated cost
 
-Live `ohmai watch` collects usage while it runs. `ohmai usage` catches up on available history before printing totals. Both work without the Mac app. There is no daemon. The first import reads the available archives and can take time. Later runs skip unchanged files and resume appends. `ls` and explicit directory replay never open the ledger.
+Live `ohmai watch` collects usage while it runs. The experimental Mac client sets `OHMAI_WATCH_USAGE=0` on its own child to leave accounting to Swift. Only the exact value `0` disables collection for that watch process. `ohmai usage` catches up on available history before printing totals. Both work without the Mac app. There is no daemon. The first import reads the available archives and can take time. Later runs skip unchanged files and resume appends. `ls` and explicit directory replay never open the ledger.
 
 ```sh
 ohmai usage                            # month to date, grouped by agent
