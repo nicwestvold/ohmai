@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 
-APP = Path(__file__).resolve().parents[1] / "build/observer/Build/Products/Debug/ohmai.app/Contents/MacOS"
+APP = Path(__file__).resolve().parents[1] / "build/Build/Products/Debug/ohmai.app/Contents/MacOS"
 LIB = ct.CDLL(None, use_errno=True)
 TIMEBASE = (ct.c_uint32 * 2)()
 if LIB.mach_timebase_info(TIMEBASE):
@@ -85,6 +85,8 @@ class Trial:
             raise RuntimeError(f"Debug app exited early ({self.app.poll()})")
         event = json.loads(line)
         source = event["source"]
+        if source == "rust" and self.mode == "rust":
+            self.fallback = event["swiftProviders"]
         if source in self.sources:
             self.state[source] = sum((event[k] for k in AGENTS), [])
             if source == "rust":
@@ -144,7 +146,7 @@ class Trial:
                 [writer, "watch", "--claude-dir", self.root / "empty", "--json"],
                 pass_fds=[handle.fileno()], env=self.env, stdout=subprocess.DEVNULL))
         for _ in range(2):
-            self.agents.append(subprocess.Popen(["/bin/sleep", "600"], env=self.env))
+            self.agents.append(subprocess.Popen(["/bin/sleep", "90000"], env=self.env))
         self.a, self.b = self.agents[1:]
         start = time.monotonic()
         self.app = subprocess.Popen([APP / "ohmai"], cwd=self.root, env=self.env,
@@ -162,11 +164,17 @@ class Trial:
         time.sleep(2)
         before = self.metrics()
         start = time.monotonic()
-        time.sleep(seconds)
-        after = self.metrics()
+        after = before
+        deadline = start + seconds
+        while time.monotonic() < deadline:
+            time.sleep(min(60, max(0, deadline - time.monotonic())))
+            after = self.metrics()
+            if seconds > 60:
+                print("Idle sample", round(time.monotonic() - start), round(after["footprint"], 2), "MiB", flush=True)
         dt = time.monotonic() - start
         self.summary = dict(mode=self.mode, ready_ms=self.start_ms, idle_seconds=round(dt, 1),
                             idle_cpu_pct=round((after["cpu"] - before["cpu"])*100/dt, 3),
+                            idle_start_mib=round(before["footprint"], 2),
                             idle_footprint_mib=round(after["footprint"], 2),
                             idle_rss_mib=round(after["rss"], 2),
                             idle_wakeups=after["idle_wakeups"]-before["idle_wakeups"],
@@ -188,14 +196,22 @@ class Trial:
         self.step("quiet session", lambda: status(self.claude, self.a.pid, "busy", age=7200), empty)
         if self.mode == "rust":
             self.step("long wait", lambda: status(self.claude, self.a.pid, "waiting", age=1200), waiting)
+            if self.fallback:
+                raise RuntimeError("Long wait started duplicate watchers")
             self.step("wait cap", lambda: status(self.claude, self.a.pid, "waiting", age=3700), empty)
             project = self.root / ".claude/projects/demo"
             project.mkdir()
             (project / "shared.jsonl").touch()
             self.step("recent transcript", lambda: status(self.claude, self.a.pid, "busy", age=7200), busy)
+            if self.fallback:
+                raise RuntimeError("Busy transcript started duplicate watchers")
             bad = self.claude / f"{self.b.pid}.json"
             self.step("partial coverage", lambda: bad.write_text("{"), busy)
+            if self.fallback != ["claude"]:
+                raise RuntimeError("Unexpected fallback providers")
             self.step("full coverage", bad.unlink, busy)
+            if self.fallback:
+                raise RuntimeError("Swift watcher remained after coverage recovered")
             self.step("back to Rust", lambda: status(self.claude, self.a.pid, "idle"), empty)
         self.step("Pi waits", lambda: status(self.pi, self.b.pid, "waiting"), [0, 0, 0, 0, 0, 1])
         self.step("Pi resumes", lambda: status(self.pi, self.b.pid, "busy"), [0, 0, 0, 0, 1, 0])
@@ -303,7 +319,7 @@ class Trial:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--idle", type=int, default=60, choices=range(1, 301), metavar="SECONDS")
+    parser.add_argument("--idle", type=int, default=60, choices=range(1, 86401), metavar="SECONDS")
     parser.add_argument("--modes", nargs="+", choices=("swift", "both", "rust"), default=["swift", "both", "rust"])
     args = parser.parse_args()
     results = []

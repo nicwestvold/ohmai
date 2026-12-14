@@ -6,23 +6,25 @@ Use stable Rust with edition 2024 support, rustfmt and Clippy. From the repo roo
 
 ## Mac app
 
-The Mac app builds independently with Xcode 27 and [mise](https://mise.jdx.dev), which installs the pinned tools (XcodeGen, gh):
+Use Xcode 27 and [mise](https://mise.jdx.dev) for the Mac app. The standard Debug build also needs stable Rust.
 
 ```sh
 mise install          # once: pinned tools from mise.toml
 mise run test         # package tests (fast, no Xcode project needed)
-mise run build        # generates ohmai.xcodeproj and builds Debug
+cargo fetch --locked  # cache Rust dependencies once for offline builds
+mise run build        # Debug with the bundled observer
+mise run build-swift  # alternative without Rust
 ```
 
 `mise tasks` lists the rest.
 
 ## Compare the Swift adapters and Rust observer
 
-Plain Xcode builds and `mise run build` use Swift alone. Release archives made by the release script include Rust. With the Rust dependencies already cached, the following builds a separate Debug app and tests its bundled observer against synthetic inputs. The test never launches the menu bar UI or requests power assertions.
+Plain Xcode builds use Swift alone. The standard Debug task and release script bundle the observer. The following tests the bundled observer against synthetic inputs. The test never launches the menu bar UI or requests power assertions.
 
 ```sh
-mise run build-observer
-app="$PWD/build/observer/Build/Products/Debug/ohmai.app"
+mise run build
+app="$PWD/build/Build/Products/Debug/ohmai.app"
 OHMAI_TEST_CLI="$app/Contents/MacOS/ohmai-observer" swift test --package-path Packages/OhmaiCore --filter OhmaiObserverTests
 ```
 
@@ -42,13 +44,13 @@ In Console, filter on subsystem `com.westvold.ohmai.debug` and category `observe
 
 ## Measure the three observation configurations
 
-Build the comparison app with `mise run build-observer`, quit any other Debug copy, then run the following on macOS.
+Build the comparison app with `mise run build`, quit any other Debug copy, then run the following on macOS.
 
 ```sh
 python3 scripts/check-observers.py
 ```
 
-This launches the same Debug menu bar app three times, sequentially. Each trial has a fresh temporary home, synthetic status files and rollouts, isolated preferences, a scratch Swift usage ledger and fake power and lid interfaces. No real sleep or power setting changes are needed. The CLI importer stays disabled. Use `--modes swift both rust` to select the order or a subset and `--idle 5` for a quick smoke test. Each default trial waits two seconds for startup to settle and samples one minute of idle time.
+This launches the same Debug menu bar app three times, sequentially. Each trial has a fresh temporary home, synthetic status files and rollouts, isolated preferences, a scratch Swift usage ledger and fake power and lid interfaces. No real sleep or power setting changes are needed. The CLI importer stays disabled. Use `--modes swift both rust` to select the order or a subset and `--idle 5` for a quick smoke test. Each default trial waits two seconds for startup to settle and samples one minute of idle time. For a day of synthetic idle sampling, use `--idle 86400 --modes rust`. It reports combined footprint every minute and does not change system sleep settings.
 
 - `swift` starts the Swift adapters alone.
 - `both` runs Swift and the bundled CLI in parallel. Swift drives the menu.

@@ -135,7 +135,7 @@ final class AppModel {
                 #if DEBUG
                 if ObserverBenchmark.mode == .rust {
                     ObserverBenchmark.emit(self.observer == nil ? "fallback" : snapshot == nil ? "lost" : "rust",
-                                           leaseBook, child: pid)
+                                           leaseBook, child: pid, swiftProviders: Array(adapters.keys))
                 }
                 #endif
             }
