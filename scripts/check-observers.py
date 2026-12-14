@@ -286,8 +286,11 @@ class Trial:
         self.step("Codex restarts", lambda: append("task_started"), opened)
         self.step("Codex completes", lambda: append("task_complete"), empty)
         self.step("Codex new turn", lambda: append("task_started"), opened)
+        prior = {s: rows[4] for s, rows in self.registry.items()}
         self.step("truncate", lambda: self.rollout.write_text(record("session_meta")), empty)
+        self.expect_rows("truncated turn is unconfirmed", lambda rows, s: rows[4] == prior[s] + 1)
         self.step("Codex after truncate", lambda: append("task_started"), opened)
+        self.expect_rows("turn confirmed again", lambda rows, s: rows[4] == prior[s] and rows[1] == 1)
 
         def rotate():
             data = self.rollout.read_bytes().replace(b"task_started", b"turn_aborted")

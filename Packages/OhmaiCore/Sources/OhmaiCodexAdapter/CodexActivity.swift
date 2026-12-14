@@ -92,7 +92,9 @@ public enum CodexActivityRule {
         for key in previous.sorted(by: { $0.sessionId < $1.sessionId }) where !live.contains(key) {
             let reason: GoneReason? = paths[key].flatMap { path in
                 guard let entry = tracked[path] else { return nil }
-                if !entry.rollout.hasOpenTurn { return .finished }
+                if !entry.rollout.hasOpenTurn {
+                    return entry.rollout.sawTerminalEvent ? .finished : .unrecognized
+                }
                 return liveness[path] == .dead ? .exited : .quiet
             }
             events.append(ActivityEvent(session: key, activity: .gone, at: now, reason: reason))

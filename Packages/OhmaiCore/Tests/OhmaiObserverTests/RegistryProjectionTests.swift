@@ -121,6 +121,21 @@ struct RegistryProjectionTests {
         #expect(registry.rows.isEmpty)
     }
 
+    @Test(arguments: ["unknown", "new-turn-state"])
+    func unreadableCodexTurnReleasesWithoutEndingTheSession(_ turn: String) {
+        var registry = SessionRegistry()
+        var book = LeaseBook()
+        for state in ["open", turn] {
+            let input = snapshot([row(state: "unknown", turn: state)], .codex)
+            project(input, into: &registry)
+            _ = input.apply(to: &book, swiftProviders: [], now: now, prefs: .default)
+            #expect(book.leases.count == (state == "open" ? 1 : 0))
+        }
+        #expect(registry.rows.first?.condition == .unconfirmed)
+        #expect(registry.rows.first?.observed == .working)
+        #expect(registry.nextDeadline == now.addingTimeInterval(SessionRegistry.retention))
+    }
+
     @Test func codexWithoutAWriterThisTimeIsUnconfirmed() {
         var registry = SessionRegistry()
         project(snapshot([row(state: "unknown", turn: "open")], .codex), into: &registry)

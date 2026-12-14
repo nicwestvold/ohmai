@@ -46,7 +46,7 @@ public enum GoneReason: String, Sendable, Hashable {
     case quiet
     /// The turn finished: the session is waiting for the user's next prompt.
     case finished
-    /// The agent reported a status this version doesn't understand.
+    /// A live session's status or turn could not be read or understood.
     case unrecognized
 }
 

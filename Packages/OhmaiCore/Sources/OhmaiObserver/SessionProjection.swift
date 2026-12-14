@@ -131,14 +131,12 @@ private extension WatchSnapshot.Session {
             switch turn {
             case "open" where liveness == "alive":
                 return stale ? observe(.quiet, evidence, true, nil) : observe(.working, since, true, nil)
-            case "open":
-                // No writer found this time: not proof the session ended.
-                return .unconfirm(key)
             case "completed", "interrupted":
                 // No update may come when it ages out, so the row carries its own deadline.
                 return stale ? nil : observe(.idle, evidence, false, evidence.map { $0.addingTimeInterval(quietLimit) })
             default:
-                return nil
+                // The rollout is present, but its writer or turn state is unknown.
+                return .unconfirm(key)
             }
         }
 

@@ -133,10 +133,22 @@ struct CodexActivityRuleTests {
         #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .exited)])
     }
 
-    @Test func closedTurnReleases() throws {
+    @Test(arguments: ["complete", "aborted"])
+    func closedTurnReleases(_ name: String) throws {
         let result = CodexActivityRule.evaluate(
-            tracked: try tracked("complete", modified: now), liveness: [:], previous: [key], now: now, quietLimit: 3600)
+            tracked: try tracked(name, modified: now), liveness: [:], previous: [key], now: now, quietLimit: 3600)
         #expect(result.events.map(\.reason) == [.finished])
+    }
+
+    @Test func truncatedRolloutReleasesWithoutClaimingCompletion() throws {
+        var metadata = CodexRollout()
+        metadata.feed(try fixture("open-turn").prefix { $0 != 0x0A } + Data([0x0A]))
+        #expect(metadata.sessionId == session)
+        let result = CodexActivityRule.evaluate(
+            tracked: [path: .init(rollout: metadata, modified: now)], liveness: [:],
+            previous: [key], now: now, quietLimit: 3600)
+        #expect(result.live.isEmpty)
+        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .unrecognized)])
     }
 
     @Test func openButSilentPastQuietLimitReleases() throws {

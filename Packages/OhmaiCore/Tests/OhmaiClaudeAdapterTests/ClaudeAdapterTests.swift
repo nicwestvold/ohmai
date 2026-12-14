@@ -143,8 +143,15 @@ struct ClaudeSessionScannerTests {
         #expect(result.live.isEmpty)
     }
 
-    @Test func removedFileIsGone() {
-        let result = scanner(alive).scan(files: [], previous: [key: .busy], now: now)
+    @Test(arguments: [[], [Data("{".utf8)]])
+    func unreadableStatusReleasesWithoutClaimingExit(_ files: [Data]) {
+        let result = scanner(alive).scan(files: files, previous: [key: .busy], now: now)
+        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .unrecognized)])
+        #expect(result.live.isEmpty)
+    }
+
+    @Test func missingFileAndDeadProcessConfirmExit() {
+        let result = scanner(dead).scan(files: [], previous: [key: .busy], now: now)
         #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .exited)])
     }
 

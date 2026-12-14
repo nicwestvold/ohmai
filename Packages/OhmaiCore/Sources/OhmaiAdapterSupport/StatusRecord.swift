@@ -84,9 +84,11 @@ public struct StatusRecordScanner: Sendable {
         var projects: [SessionKey: String] = [:]
         var since: [SessionKey: Date] = [:]
         var unrecognized = Set<SessionKey>()
+        var reportedPids = Set<Int32>()
 
         for record in records {
             let key = record.key
+            reportedPids.insert(record.pid)
             guard let kernelStart = inspector.startTime(of: record.pid),
                   ProcessIdentity.matches(
                     kernelStart: kernelStart,
@@ -123,9 +125,17 @@ public struct StatusRecordScanner: Sendable {
             result.events.append(ActivityEvent(session: key, activity: activity, at: now, project: projects[key], since: since[key]))
         }
         for key in previous.keys.sorted(by: { $0.sessionId < $1.sessionId }) where result.live[key] == nil {
-            // A missing record or a failed identity check both mean the process is gone.
-            let reason: GoneReason = result.quiet.contains(key) ? .quiet
-                : unrecognized.contains(key) ? .unrecognized : .exited
+            // A missing or malformed file can leave a process running. Release its lease
+            // either way, but distinguish it from a dead pid or a replaced session.
+            let reason: GoneReason
+            if result.quiet.contains(key) {
+                reason = .quiet
+            } else if unrecognized.contains(key)
+                || (!reportedPids.contains(key.pid) && inspector.startTime(of: key.pid) != nil) {
+                reason = .unrecognized
+            } else {
+                reason = .exited
+            }
             result.events.append(ActivityEvent(session: key, activity: .gone, at: now, reason: reason))
         }
         return result

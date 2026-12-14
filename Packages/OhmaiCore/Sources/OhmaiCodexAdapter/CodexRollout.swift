@@ -14,6 +14,8 @@ public struct CodexRollout: Sendable, Equatable {
     public private(set) var cwd: String?
     /// Turns started but not yet completed or aborted. Never negative.
     public private(set) var openTurns = 0
+    /// A metadata-only rollout also has zero open turns. Only a terminal event confirms completion.
+    private(set) var sawTerminalEvent = false
     /// When the outermost open turn started (its `task_started` line's timestamp).
     public private(set) var turnStartedAt: Date?
     /// Timestamp of the newest line seen.
@@ -61,6 +63,7 @@ public struct CodexRollout: Sendable, Equatable {
             if openTurns == 0 { turnStartedAt = header.timestamp }
             openTurns += 1
         case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"):
+            sawTerminalEvent = true
             openTurns = max(0, openTurns - 1)
         default:
             break
