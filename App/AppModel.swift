@@ -158,7 +158,8 @@ final class AppModel {
                 #if DEBUG
                 if ObserverBenchmark.mode == .rust {
                     ObserverBenchmark.emit(self.observer == nil ? "fallback" : snapshot == nil ? "lost" : "rust",
-                                           leaseBook, child: pid, swiftProviders: Array(adapters.keys))
+                                           leaseBook, child: pid, swiftProviders: Array(adapters.keys),
+                                           registry: registry)
                 }
                 #endif
             }
@@ -302,7 +303,7 @@ final class AppModel {
         }
         if !updatingAdapters { reevaluate() }
         #if DEBUG
-        if ObserverBenchmark.mode != nil { ObserverBenchmark.emit("swift", leaseBook) }
+        if ObserverBenchmark.mode != nil { ObserverBenchmark.emit("swift", leaseBook, registry: registry) }
         comparison?.observe(events)
         #endif
     }

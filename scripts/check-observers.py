@@ -69,6 +69,8 @@ class Trial:
                         OHMAI_CODEX_SESSIONS_DIR=str(self.codex), OHMAI_USAGE_HOME=str(root),
                         OHMAI_LEDGER_DB=str(root / "usage.sqlite"))
         self.state = {}
+        # The menu's rows per source: [needs you, working, quiet, done, unconfirmed, ended].
+        self.registry = {}
         self.child = None
         self.app = None
         self.agents = []
@@ -85,6 +87,10 @@ class Trial:
             raise RuntimeError(f"Debug app exited early ({self.app.poll()})")
         event = json.loads(line)
         source = event["source"]
+        if "registry" in event:
+            self.registry["rust" if source in ("fallback", "lost") else source] = event["registry"]
+        if source == "lost" and "registry" in event and not event["registry"][4]:
+            raise RuntimeError("Observer loss did not mark sessions unconfirmed")
         if source == "rust" and self.mode == "rust":
             self.fallback = event["swiftProviders"]
         if source in self.sources:
@@ -131,6 +137,17 @@ class Trial:
         print(name, arrivals, "ms", {s: self.state.get(s) for s in self.sources if self.state.get(s) != expected},
               flush=True)
         self.metrics()
+
+    def expect_rows(self, name, check, timeout=3):
+        """Checks the menu's rows for every source that reports them."""
+        deadline = time.monotonic() + timeout
+        sources = [s for s in self.sources if s in self.registry]
+        while time.monotonic() < deadline and not all(check(self.registry[s], s) for s in sources):
+            self.read(deadline - time.monotonic())
+        for source in sources:
+            if not check(self.registry[source], source):
+                self.failures.append(f"{source}/menu: {name}")
+        print("menu:", name, {s: self.registry[s] for s in sources}, flush=True)
 
     def launch(self):
         for directory in [self.claude, self.pi, self.codex, self.root / ".claude/projects",
@@ -199,6 +216,8 @@ class Trial:
             if self.fallback:
                 raise RuntimeError("Long wait started duplicate watchers")
             self.step("wait cap", lambda: status(self.claude, self.a.pid, "waiting", age=3700), empty)
+            # No lease now, but the menu still shows the wait.
+            self.expect_rows("wait past the cap", lambda rows, s: rows[0] == 1)
             project = self.root / ".claude/projects/demo"
             project.mkdir()
             (project / "shared.jsonl").touch()
@@ -253,7 +272,9 @@ class Trial:
                         os.kill(pid, signal.SIGCONT)
                         raise RuntimeError("Stalled observer remained alive after restart")
                 print("Recovered after observer stall", flush=True)
+        ended = {s: rows[5] for s, rows in self.registry.items()}
         self.step("Claude exit", lambda: (self.a.terminate(), self.a.wait()), empty, timed=False)
+        self.expect_rows("exit shows ended", lambda rows, s: rows[0] == 0 and rows[5] > ended.get(s, 0))
 
         def append(event):
             with self.rollout.open("a") as handle:

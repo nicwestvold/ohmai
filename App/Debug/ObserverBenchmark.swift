@@ -51,8 +51,20 @@ enum ObserverBenchmark: String {
 
     /// Aggregate visible state, never IDs, paths, prompts or transcript bytes.
     static func emit(_ source: String, _ book: LeaseBook = LeaseBook(), child: Int32? = nil,
-                     swiftProviders: [Agent] = []) {
+                     swiftProviders: [Agent] = [], registry: SessionRegistry? = nil) {
         var values: [String: Any] = ["source": source]
+        if let registry {
+            // What the menu lists: [needs you, working, quiet, done, unconfirmed, ended].
+            let rows = registry.rows
+            values["registry"] = [
+                rows.count(where: \.needsUser),
+                rows.count(where: { $0.isCurrent && $0.observed == .working }),
+                rows.count(where: { $0.isCurrent && $0.observed == .quiet }),
+                rows.count(where: { $0.isCurrent && $0.observed == .idle }),
+                rows.count(where: { $0.condition == .unconfirmed }),
+                rows.count(where: \.hasEnded),
+            ]
+        }
         if let child { values["child"] = child }
         values["swiftProviders"] = swiftProviders.map(\.rawValue).sorted()
         for agent in Agent.allCases {
