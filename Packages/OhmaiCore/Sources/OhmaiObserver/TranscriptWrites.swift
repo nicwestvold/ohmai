@@ -4,6 +4,7 @@ import OhmaiCore
 import OhmaiPiAdapter
 
 /// A long tool call can leave status unchanged while transcripts keep growing.
+/// Reads modification times only, never transcript contents.
 /// Run on the pipe reader's queue. Cache at most one lookup per active session
 /// between full process checks, even during a stream of unrelated Codex updates.
 struct TranscriptWrites: Sendable {
@@ -29,9 +30,10 @@ struct TranscriptWrites: Sendable {
         for (i, report) in input.reports.enumerated() where report.coverage == "complete" {
             guard let agent = Agent(rawValue: report.provider), agent != .codex else { continue }
             for (j, row) in report.sessions.enumerated() {
+                // No age threshold: user preferences live on the main actor, and a
+                // cached lookup per busy session per process check is cheap.
                 guard row.liveness == "alive", row.activity == "working",
-                      let pid = row.pid, pid > 0, let stamp = row.last_evidence_at_ms,
-                      now.timeIntervalSince1970 - Double(stamp) / 1000 >= Prefs.default.signalTimeout
+                      let pid = row.pid, pid > 0, let stamp = row.last_evidence_at_ms
                 else { continue }
                 let key = SessionKey(agent: agent, sessionId: row.id, pid: pid)
                 current.insert(key)

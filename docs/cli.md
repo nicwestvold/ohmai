@@ -98,7 +98,7 @@ For complete reports Swift requires a live process, timestamped evidence and a k
 
 The app-owned stream includes `checked_at_ms`, the timestamp of the last full discovery with fresh PID and writer checks. The existing minute reconciliation emits a replacement snapshot for live active sessions even when their status is unchanged. Standalone watch output is unchanged. Heartbeats and unrelated file changes cannot advance this timestamp.
 
-The signal timeout counts from the later of the source evidence and the process check. A busy lease also expires at the quiet limit measured from actual activity. A waiting lease remains capped from the original status change. For busy Claude and pi sessions with unchanged status for ten minutes, the Swift pipe reader checks transcript modification times off the main actor. It caches lookups per session until the next full check. This uses the existing metadata readers without starting Swift directory watchers or opening transcript contents.
+The signal timeout counts from the later of the source evidence and the process check. A busy lease also expires at the quiet limit measured from actual activity. A waiting lease remains capped from the original status change. For live busy Claude and pi sessions, the Swift pipe reader checks transcript modification times off the main actor, at most once per session per full check. This uses the existing metadata readers without starting Swift directory watchers or opening transcript contents.
 
 ### Debug diagnostics
 
