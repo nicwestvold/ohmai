@@ -140,7 +140,8 @@ xcrun stapler staple "$DMG"
 xcrun stapler validate "$DMG"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG" 2>&1 | tee "$OUT/gatekeeper-dmg.txt"
 grep -q "Notarized Developer ID" "$OUT/gatekeeper-dmg.txt" || fail "Gatekeeper doesn't report a notarized Developer ID disk image"
-shasum -a 256 "$DMG" | tee "${DMG}.sha256"
+# Name only the file, so `shasum -c` works next to the downloaded image.
+(cd "$(dirname "$DMG")" && shasum -a 256 "$(basename "$DMG")") | tee "${DMG}.sha256"
 
 # Keep the DMG and dSYMs; remove the loose app copies. Extra copies with the same bundle ID
 # confuse macOS's background-item records (the lid helper's approval can't stick).
