@@ -37,6 +37,19 @@ public enum Activity: String, Sendable, Hashable {
     case gone
 }
 
+/// Why an adapter reported a session `gone`. Leases ignore it: `gone` always releases.
+/// The session registry uses it to tell the user what happened.
+public enum GoneReason: String, Sendable, Hashable {
+    /// The process exited, or its pid now belongs to another process.
+    case exited
+    /// Still running, but busy with no sign of work past the quiet limit.
+    case quiet
+    /// The turn finished: the session is waiting for the user's next prompt.
+    case finished
+    /// The agent reported a status this version doesn't understand.
+    case unrecognized
+}
+
 /// What every adapter emits.
 public struct ActivityEvent: Sendable, Equatable {
     public let session: SessionKey
@@ -47,12 +60,18 @@ public struct ActivityEvent: Sendable, Equatable {
     /// When the session entered this activity, per the agent's own records (e.g. Claude's
     /// `statusUpdatedAt`). Lets durations survive an ohmai restart. Nil if unknown.
     public let since: Date?
+    /// Only for `gone`, when the adapter knows why.
+    public let reason: GoneReason?
 
-    public init(session: SessionKey, activity: Activity, at: Date, project: String? = nil, since: Date? = nil) {
+    public init(
+        session: SessionKey, activity: Activity, at: Date, project: String? = nil, since: Date? = nil,
+        reason: GoneReason? = nil
+    ) {
         self.session = session
         self.activity = activity
         self.at = at
         self.project = project
         self.since = since
+        self.reason = activity == .gone ? reason : nil
     }
 }

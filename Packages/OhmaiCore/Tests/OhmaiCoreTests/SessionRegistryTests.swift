@@ -1,0 +1,228 @@
+import Foundation
+import Testing
+@testable import OhmaiCore
+
+private func seen(
+    _ observed: SessionRow.Observed, _ id: String = "s1", at: Date, since: Date? = nil,
+    evidence: Date? = nil, pid: Int32 = 100, agent: Agent = .claude, project: String? = nil
+) -> SessionObservation {
+    SessionObservation(
+        key: key(id, agent: agent, pid: pid), observed: observed, at: at, since: since,
+        evidence: evidence, project: project)
+}
+
+@Suite("SessionRegistry")
+struct SessionRegistryTests {
+    @Test func aWaitPastTheCapStaysVisible() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.waiting, at: t0, since: t0), now: t0)
+        // Far past the waiting cap: the lease is long gone, the row is not.
+        let later = t0.plus(minutes: 180)
+        registry.observe(seen(.waiting, at: later, since: t0), now: later)
+        registry.prune(now: later)
+        let row = registry.rows[0]
+        #expect(row.needsUser)
+        #expect(row.since == t0)
+    }
+
+    @Test func repeatedReadingsKeepTheOriginalStart() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, at: t0), now: t0)
+        registry.observe(seen(.working, at: t0.plus(minutes: 5)), now: t0.plus(minutes: 5))
+        #expect(registry.rows[0].since == t0)
+        #expect(registry.rows[0].lastObservedAt == t0.plus(minutes: 5))
+    }
+
+    @Test func theAgentsStartOnlyMovesEarlier() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.waiting, at: t0, since: t0), now: t0)
+        registry.observe(seen(.waiting, at: t0.plus(minutes: 2), since: t0.plus(minutes: 1)), now: t0.plus(minutes: 2))
+        #expect(registry.rows[0].since == t0)
+        registry.observe(seen(.waiting, at: t0.plus(minutes: 3), since: t0.plus(minutes: -4)), now: t0.plus(minutes: 3))
+        #expect(registry.rows[0].since == t0.plus(minutes: -4))
+    }
+
+    @Test func aNewStateStartsANewClock() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, at: t0), now: t0)
+        registry.observe(seen(.waiting, at: t0.plus(minutes: 9), since: t0.plus(minutes: 8)), now: t0.plus(minutes: 9))
+        #expect(registry.rows[0].observed == .waiting)
+        #expect(registry.rows[0].since == t0.plus(minutes: 8))
+    }
+
+    @Test func futureTimesAreClamped() {
+        var registry = SessionRegistry()
+        let future = t0.plus(minutes: 60)
+        registry.observe(seen(.working, at: future, since: future, evidence: future), now: t0)
+        let row = registry.rows[0]
+        #expect(row.since == t0)
+        #expect(row.lastObservedAt == t0)
+        #expect(row.lastEvidenceAt == t0)
+    }
+
+    @Test func olderReadingsAreIgnored() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.waiting, at: t0.plus(minutes: 5)), now: t0.plus(minutes: 5))
+        registry.observe(seen(.working, at: t0.plus(minutes: 2)), now: t0.plus(minutes: 6))
+        #expect(registry.rows[0].observed == .waiting)
+    }
+
+    @Test func anExitShowsEndedThenIsDropped() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, at: t0), now: t0)
+        let end = t0.plus(minutes: 1)
+        registry.apply(ActivityEvent(session: key(), activity: .gone, at: end, reason: .exited), now: end)
+        #expect(registry.rows[0].condition == .ended(.exited))
+        #expect(registry.rows[0].observed == .working)
+        #expect(registry.nextDeadline == end.addingTimeInterval(SessionRegistry.retention))
+
+        registry.prune(now: end.plus(minutes: 14))
+        #expect(registry.rows.count == 1)
+        registry.prune(now: end.addingTimeInterval(SessionRegistry.retention))
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func aDoneSessionThatEndsJustLeaves() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.idle, at: t0), now: t0)
+        registry.end(key(), reason: .exited, now: t0.plus(minutes: 1))
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func aReadingFromBeforeTheEndCantRevive() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, at: t0), now: t0)
+        registry.end(key(), reason: .exited, now: t0.plus(minutes: 2))
+        registry.observe(seen(.working, at: t0.plus(minutes: 1)), now: t0.plus(minutes: 3))
+        #expect(registry.rows[0].condition == .ended(.exited))
+        registry.observe(seen(.working, at: t0.plus(minutes: 4)), now: t0.plus(minutes: 4))
+        #expect(registry.rows[0].condition == .current)
+        #expect(registry.rows[0].since == t0.plus(minutes: 4))
+    }
+
+    @Test func losingTheSourceUnconfirmsAndNeverEnds() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.waiting, at: t0, since: t0), now: t0)
+        registry.observe(seen(.working, "s2", at: t0, agent: .codex), now: t0)
+        registry.unconfirm(agents: [.claude], now: t0.plus(minutes: 1))
+        let claude = registry.rowsByKey[key()]!
+        #expect(claude.condition == .unconfirmed)
+        #expect(claude.observed == .waiting)
+        #expect(!claude.needsUser)
+        #expect(registry.rowsByKey[key("s2", agent: .codex)]!.condition == .current)
+
+        // Seen again: confirmed, and the wait keeps its start.
+        registry.observe(seen(.waiting, at: t0.plus(minutes: 2), since: t0), now: t0.plus(minutes: 2))
+        let back = registry.rowsByKey[key()]!
+        #expect(back.condition == .current)
+        #expect(back.since == t0)
+        #expect(back.heldUntil == nil)
+    }
+
+    @Test func anUnconfirmedRowIsDroppedIfNeverSeenAgain() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, at: t0), now: t0)
+        registry.unconfirm(agents: Set(Agent.allCases), now: t0)
+        registry.prune(now: t0.addingTimeInterval(SessionRegistry.retention))
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func aCompleteReportEndsWhatItNoLongerLists() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, "a", at: t0), now: t0)
+        registry.observe(seen(.working, "b", at: t0), now: t0)
+        registry.observe(seen(.working, "c", at: t0, agent: .pi), now: t0)
+        registry.reconcile(agent: .claude, present: [key("a")], reason: .exited, now: t0.plus(minutes: 1))
+        #expect(registry.rowsByKey[key("a")]!.condition == .current)
+        #expect(registry.rowsByKey[key("b")]!.condition == .ended(.exited))
+        #expect(registry.rowsByKey[key("c", agent: .pi)]!.condition == .current)
+    }
+
+    @Test func twoSessionsInOneDirectoryStayDistinct() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, "a", at: t0, project: "/w/app"), now: t0)
+        registry.observe(seen(.waiting, "b", at: t0, pid: 101, project: "/w/app"), now: t0)
+        #expect(registry.rows.map(\.observed) == [.waiting, .working])
+    }
+
+    @Test func aReusedPidIsANewSession() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, "old", at: t0), now: t0)
+        registry.reconcile(agent: .claude, present: [], reason: .exited, now: t0.plus(minutes: 1))
+        registry.observe(seen(.working, "new", at: t0.plus(minutes: 2)), now: t0.plus(minutes: 2))
+        #expect(registry.rowsByKey[key("old")]!.condition == .ended(.exited))
+        #expect(registry.rowsByKey[key("new")]!.since == t0.plus(minutes: 2))
+    }
+
+    @Test func goneReasonsFromTheAdapters() {
+        var registry = SessionRegistry()
+        for id in ["q", "f", "u", "n"] { registry.observe(seen(.working, id, at: t0, evidence: t0), now: t0) }
+        let now = t0.plus(minutes: 61)
+        let gone = { (id: String, reason: GoneReason?) in
+            ActivityEvent(session: key(id), activity: .gone, at: now, reason: reason)
+        }
+        registry.apply(gone("q", .quiet), now: now)
+        registry.apply(gone("f", .finished), now: now)
+        registry.apply(gone("u", .unrecognized), now: now)
+        registry.apply(gone("n", nil), now: now)
+
+        let quiet = registry.rowsByKey[key("q")]!
+        #expect(quiet.observed == .quiet && quiet.condition == .current)
+        #expect(quiet.since == t0, "quiet counts from the last sign of work")
+        let done = registry.rowsByKey[key("f")]!
+        #expect(done.observed == .idle && done.since == now)
+        #expect(registry.rowsByKey[key("u")]!.condition == .unconfirmed)
+        #expect(registry.rowsByKey[key("n")]!.condition == .ended(.notObserved))
+
+        // Held states the adapter won't repeat are dropped after the retention.
+        registry.prune(now: now.addingTimeInterval(SessionRegistry.retention))
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func goneForAnUnknownSessionAddsNothing() {
+        var registry = SessionRegistry()
+        for reason in [GoneReason.exited, .quiet, .finished, .unrecognized] {
+            registry.apply(ActivityEvent(session: key(), activity: .gone, at: t0, reason: reason), now: t0)
+        }
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func orderPutsTheUserFirst() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.idle, "done", at: t0), now: t0)
+        registry.observe(seen(.quiet, "quiet", at: t0), now: t0)
+        registry.observe(seen(.working, "work2", at: t0.plus(minutes: 1)), now: t0.plus(minutes: 1))
+        registry.observe(seen(.working, "work1", at: t0), now: t0.plus(minutes: 1))
+        registry.observe(seen(.waiting, "wait", at: t0.plus(minutes: 1)), now: t0.plus(minutes: 1))
+        registry.observe(seen(.working, "lost", at: t0), now: t0.plus(minutes: 1))
+        registry.unconfirm(key("lost"), now: t0.plus(minutes: 1))
+        registry.observe(seen(.working, "gone", at: t0), now: t0.plus(minutes: 1))
+        registry.end(key("gone"), reason: .exited, now: t0.plus(minutes: 1))
+        #expect(registry.rows.map(\.key.sessionId) == ["wait", "work1", "work2", "quiet", "done", "lost", "gone"])
+    }
+
+    @Test func endedRowsAreBounded() {
+        var registry = SessionRegistry()
+        for i in 0..<(SessionRegistry.maxEnded + 5) {
+            let at = t0.plus(minutes: Double(i))
+            registry.observe(seen(.working, "s\(i)", at: at), now: at)
+            registry.end(key("s\(i)"), reason: .exited, now: at)
+        }
+        #expect(registry.rows.count == SessionRegistry.maxEnded)
+        #expect(registry.rowsByKey[key("s0")] == nil)
+        #expect(registry.rowsByKey[key("s\(SessionRegistry.maxEnded + 4)")] != nil)
+    }
+
+    @Test func theRegistryIsBounded() {
+        var registry = SessionRegistry()
+        for i in 0..<(SessionRegistry.maxRows + 10) {
+            registry.observe(seen(.working, "s\(i)", at: t0), now: t0)
+        }
+        #expect(registry.rowsByKey.count == SessionRegistry.maxRows)
+    }
+
+    @Test func goneWithoutReasonIsDroppedFromEvents() {
+        let event = ActivityEvent(session: key(), activity: .busy, at: t0, reason: .exited)
+        #expect(event.reason == nil)
+    }
+}
