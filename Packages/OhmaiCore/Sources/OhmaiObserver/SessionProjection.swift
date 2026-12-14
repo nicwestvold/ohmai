@@ -68,3 +68,91 @@ private extension WatchSnapshot.Session {
         return (ActivityEvent(session: key, activity: state, at: signal, project: cwd, since: since), evidence)
     }
 }
+
+extension WatchSnapshot {
+    /// Feeds the display registry. Unlike leases, every session in a complete report counts,
+    /// including finished turns. A report that is not complete can't say a session ended:
+    /// its rows keep their last known state, unconfirmed.
+    ///
+    /// A finished Codex turn is shown only for a session this app run already tracks, and only
+    /// within the quiet limit: Codex keeps a day of rollouts, and old ones aren't news.
+    public func apply(to registry: inout SessionRegistry, now: Date, quietLimit: TimeInterval) {
+        for report in reports {
+            guard let agent = Agent(rawValue: report.provider) else { continue }
+            guard report.coverage == "complete" else {
+                registry.unconfirm(agents: [agent], now: now)
+                continue
+            }
+            var present = Set<SessionKey>()
+            for row in report.sessions {
+                switch row.reading(for: agent, now: now, quietLimit: quietLimit) {
+                case .observe(let observation, let createsRow):
+                    guard createsRow || registry.rowsByKey[observation.key] != nil else { continue }
+                    registry.observe(observation, now: now)
+                    present.insert(observation.key)
+                case .unconfirm(let key):
+                    registry.unconfirm(key, now: now)
+                    present.insert(key)
+                case nil:
+                    continue
+                }
+            }
+            // Claude and pi omit a session once its process exits. Codex drops old rollouts.
+            registry.reconcile(
+                agent: agent, present: present, reason: agent == .codex ? .notObserved : .exited, now: now)
+        }
+        registry.prune(now: now)
+    }
+}
+
+private enum Reading {
+    case observe(SessionObservation, createsRow: Bool)
+    case unconfirm(SessionKey)
+}
+
+private extension WatchSnapshot.Session {
+    func reading(for agent: Agent, now: Date, quietLimit: TimeInterval) -> Reading? {
+        let date = { (ms: Int64) in Date(timeIntervalSince1970: Double(ms) / 1000) }
+        let evidence = last_evidence_at_ms.map(date).map { min($0, now) }
+        let since = activity_since_ms.map(date)
+        let stale = evidence.map { now.timeIntervalSince($0) > quietLimit } ?? false
+
+        if agent == .codex {
+            let key = SessionKey(agent: .codex, sessionId: id, pid: 0)
+            let observe = { (observed: SessionRow.Observed, start: Date?, creates: Bool) in
+                Reading.observe(SessionObservation(
+                    key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd),
+                    createsRow: creates)
+            }
+            switch turn {
+            case "open" where liveness == "alive":
+                return stale ? observe(.quiet, evidence, true) : observe(.working, since, true)
+            case "open":
+                // No writer found this time: not proof the session ended.
+                return .unconfirm(key)
+            case "completed", "interrupted":
+                return stale ? nil : observe(.idle, evidence, false)
+            default:
+                return nil
+            }
+        }
+
+        guard let pid, pid > 0 else { return nil }
+        let key = SessionKey(agent: agent, sessionId: id, pid: pid)
+        // The process check failed this time. The status file alone can't confirm it.
+        guard liveness == "alive" else { return .unconfirm(key) }
+        let observed: SessionRow.Observed
+        var start = since
+        switch activity {
+        case "working":
+            observed = stale ? .quiet : .working
+            if stale { start = evidence }
+        case "waiting": observed = .waiting
+        case "idle": observed = .idle
+        default: return .unconfirm(key)
+        }
+        return .observe(
+            SessionObservation(key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd),
+            createsRow: true)
+    }
+}

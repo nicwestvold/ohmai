@@ -1,0 +1,149 @@
+import Foundation
+import Testing
+import OhmaiCore
+@testable import OhmaiObserver
+
+@Suite("Registry projection")
+struct RegistryProjectionTests {
+    private let now = Date(timeIntervalSince1970: 10000)
+    private let quiet: TimeInterval = 3600
+
+    private func row(
+        _ id: String = "demo", state: String = "working", turn: String = "unknown", pid: Int32? = 1,
+        liveness: String = "alive", since: Int64? = 9_990_000, evidence: Int64? = 9_999_000
+    ) -> WatchSnapshot.Session {
+        WatchSnapshot.Session(
+            id: id, pid: pid, activity: state, turn: turn, liveness: liveness,
+            cwd: "/demo", activity_since_ms: since, last_evidence_at_ms: evidence)
+    }
+
+    private func snapshot(_ rows: [WatchSnapshot.Session], _ provider: Agent = .claude, coverage: String = "complete") -> WatchSnapshot {
+        WatchSnapshot(version: 1, mode: "live", reports: [
+            WatchSnapshot.Report(provider: provider.rawValue, coverage: coverage, sessions: rows),
+        ])
+    }
+
+    private func project(_ input: WatchSnapshot, into registry: inout SessionRegistry, at: Date? = nil) {
+        input.apply(to: &registry, now: at ?? now, quietLimit: quiet)
+    }
+
+    private func claudeKey(_ id: String = "demo", pid: Int32 = 1) -> SessionKey {
+        SessionKey(agent: .claude, sessionId: id, pid: pid)
+    }
+
+    @Test func everyLiveStateIsShownIncludingDone() {
+        var registry = SessionRegistry()
+        project(snapshot([
+            row("w"), row("q", state: "waiting", pid: 2), row("i", state: "idle", pid: 3),
+        ]), into: &registry)
+        #expect(registry.rows.map(\.observed) == [.waiting, .working, .idle])
+        #expect(registry.rows.allSatisfy { $0.project == "/demo" && $0.isCurrent })
+        #expect(registry.rowsByKey[claudeKey("w")]?.since == now.addingTimeInterval(-10))
+    }
+
+    @Test func aWaitWithoutAStartIsStillShown() {
+        var registry = SessionRegistry()
+        project(snapshot([row(state: "waiting", since: nil)]), into: &registry)
+        #expect(registry.rows.first?.needsUser == true)
+    }
+
+    @Test func busyPastTheQuietLimitIsQuiet() {
+        var registry = SessionRegistry()
+        project(snapshot([row(since: 1_000_000, evidence: 5_000_000)]), into: &registry)
+        let row = registry.rows[0]
+        #expect(row.observed == .quiet)
+        #expect(row.since == Date(timeIntervalSince1970: 5000))
+    }
+
+    @Test func aMissingSessionInACompleteReportHasEnded() {
+        var registry = SessionRegistry()
+        project(snapshot([row()]), into: &registry)
+        project(snapshot([]), into: &registry, at: now.addingTimeInterval(30))
+        #expect(registry.rows.first?.condition == .ended(.exited))
+    }
+
+    @Test(arguments: ["partial", "unavailable", "absent"])
+    func anIncompleteReportUnconfirmsAndNeverEnds(_ coverage: String) {
+        var registry = SessionRegistry()
+        project(snapshot([row()]), into: &registry)
+        project(snapshot([], coverage: coverage), into: &registry, at: now.addingTimeInterval(30))
+        #expect(registry.rows.first?.condition == .unconfirmed)
+        #expect(registry.rows.first?.observed == .working)
+    }
+
+    @Test(arguments: ["unknown", "exited"])
+    func aFailedProcessCheckUnconfirms(_ liveness: String) {
+        var registry = SessionRegistry()
+        project(snapshot([row()]), into: &registry)
+        project(snapshot([row(liveness: liveness)]), into: &registry, at: now.addingTimeInterval(30))
+        #expect(registry.rows.first?.condition == .unconfirmed)
+        // And never creates a row on its own.
+        var empty = SessionRegistry()
+        project(snapshot([row(liveness: liveness)]), into: &empty)
+        #expect(empty.rows.isEmpty)
+    }
+
+    @Test func anUnknownStatusUnconfirms() {
+        var registry = SessionRegistry()
+        project(snapshot([row()]), into: &registry)
+        project(snapshot([row(state: "brand-new")]), into: &registry, at: now.addingTimeInterval(30))
+        #expect(registry.rows.first?.condition == .unconfirmed)
+    }
+
+    @Test func rowsWithoutAPidAreIgnored() {
+        var registry = SessionRegistry()
+        project(snapshot([row(pid: nil), row(pid: 0)]), into: &registry)
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func codexDoneIsShownOnlyForASessionThisRunSawWorking() {
+        let done = snapshot([row(state: "unknown", turn: "completed", pid: nil, liveness: "unknown")], .codex)
+        var fresh = SessionRegistry()
+        project(done, into: &fresh)
+        #expect(fresh.rows.isEmpty, "yesterday's rollouts aren't news")
+
+        var registry = SessionRegistry()
+        project(snapshot([row(state: "unknown", turn: "open")], .codex), into: &registry)
+        #expect(registry.rows.first?.observed == .working)
+        #expect(registry.rows.first?.key.pid == 0)
+        project(done, into: &registry, at: now.addingTimeInterval(30))
+        #expect(registry.rows.first?.observed == .idle)
+        #expect(registry.rows.first?.isCurrent == true)
+
+        // Past the quiet limit it drops out, and a finished session just leaves.
+        project(done, into: &registry, at: now.addingTimeInterval(quiet + 60))
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func codexWithoutAWriterThisTimeIsUnconfirmed() {
+        var registry = SessionRegistry()
+        project(snapshot([row(state: "unknown", turn: "open")], .codex), into: &registry)
+        project(snapshot([row(state: "unknown", turn: "open", liveness: "unknown")], .codex), into: &registry,
+                at: now.addingTimeInterval(5))
+        #expect(registry.rows.first?.condition == .unconfirmed)
+    }
+
+    @Test func codexOpenPastTheQuietLimitIsQuietAndAVanishedRolloutEnds() {
+        var registry = SessionRegistry()
+        project(snapshot([row(state: "unknown", turn: "open", evidence: 5_000_000)], .codex), into: &registry)
+        #expect(registry.rows.first?.observed == .quiet)
+        project(snapshot([], .codex), into: &registry, at: now.addingTimeInterval(5))
+        #expect(registry.rows.first?.condition == .ended(.notObserved))
+    }
+
+    @Test func anotherAgentsReportLeavesRowsAlone() {
+        var registry = SessionRegistry()
+        project(snapshot([row()]), into: &registry)
+        project(snapshot([], .pi), into: &registry, at: now.addingTimeInterval(5))
+        #expect(registry.rows.first?.condition == .current)
+    }
+
+    @Test func reapplyingTheSameSnapshotKeepsTheStart() {
+        var registry = SessionRegistry()
+        let input = snapshot([row(state: "waiting", since: 9_000_000)])
+        project(input, into: &registry)
+        project(input, into: &registry, at: now.addingTimeInterval(7200))
+        #expect(registry.rows.first?.since == Date(timeIntervalSince1970: 9000))
+        #expect(registry.rows.first?.needsUser == true)
+    }
+}
