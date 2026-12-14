@@ -77,18 +77,18 @@ public struct StatusRecordScanner: Sendable {
         self.transcripts = transcripts
     }
 
+    /// `unreadable`: pids whose status file exists but couldn't be read or parsed.
     public func scan(
-        records: [StatusRecord], previous: [SessionKey: Activity], now: Date, quietLimit: TimeInterval
+        records: [StatusRecord], unreadable: Set<Int32> = [], previous: [SessionKey: Activity], now: Date,
+        quietLimit: TimeInterval
     ) -> Result {
         var result = Result()
         var projects: [SessionKey: String] = [:]
         var since: [SessionKey: Date] = [:]
         var unrecognized = Set<SessionKey>()
-        var reportedPids = Set<Int32>()
 
         for record in records {
             let key = record.key
-            reportedPids.insert(record.pid)
             guard let kernelStart = inspector.startTime(of: record.pid),
                   ProcessIdentity.matches(
                     kernelStart: kernelStart,
@@ -125,13 +125,14 @@ public struct StatusRecordScanner: Sendable {
             result.events.append(ActivityEvent(session: key, activity: activity, at: now, project: projects[key], since: since[key]))
         }
         for key in previous.keys.sorted(by: { $0.sessionId < $1.sessionId }) where result.live[key] == nil {
-            // A missing or malformed file can leave a process running. Release its lease
-            // either way, but distinguish it from a dead pid or a replaced session.
+            // An unreadable file can leave a process running: release its lease, but don't
+            // claim an exit. A removed file is a deliberate shutdown (pi deletes its file just
+            // before exiting), and a dead pid or a replaced session has ended too.
             let reason: GoneReason
             if result.quiet.contains(key) {
                 reason = .quiet
             } else if unrecognized.contains(key)
-                || (!reportedPids.contains(key.pid) && inspector.startTime(of: key.pid) != nil) {
+                || (unreadable.contains(key.pid) && inspector.startTime(of: key.pid) != nil) {
                 reason = .unrecognized
             } else {
                 reason = .exited

@@ -23,10 +23,11 @@ public enum ClaudeSessions {
 
     /// Parses and scans in one step. Used by tests against fixtures.
     static func scan(
-        files: [Data], scanner: StatusRecordScanner, previous: [SessionKey: Activity], now: Date, quietLimit: TimeInterval
+        files: [Data], unreadable: Set<Int32> = [], scanner: StatusRecordScanner, previous: [SessionKey: Activity],
+        now: Date, quietLimit: TimeInterval
     ) -> StatusRecordScanner.Result {
         scanner.scan(
-            records: files.compactMap { ClaudeSessionFile.parse($0)?.record },
+            records: files.compactMap { ClaudeSessionFile.parse($0)?.record }, unreadable: unreadable,
             previous: previous, now: now, quietLimit: quietLimit)
     }
 }

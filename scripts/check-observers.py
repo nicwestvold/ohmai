@@ -278,6 +278,14 @@ class Trial:
         self.step("Pi waits", lambda: status(self.pi, self.b.pid, "waiting"), [0, 0, 0, 0, 0, 1])
         self.step("Pi resumes", lambda: status(self.pi, self.b.pid, "busy"), [0, 0, 0, 0, 1, 0])
         self.step("Pi crash", lambda: (self.b.kill(), self.b.wait()), empty, timed=False)
+        # pi's extension deletes its file on shutdown while the process still runs.
+        self.agents.append(subprocess.Popen(["/bin/sleep", "60"], env=self.env))
+        pi = self.agents[-1].pid
+        self.step("Pi waits again", lambda: status(self.pi, pi, "waiting"), [0, 0, 0, 0, 0, 1])
+        before = {s: list(rows) for s, rows in self.registry.items()}
+        self.step("Pi shutdown", lambda: (self.pi / f"{pi}.json").unlink(), empty)
+        self.expect_rows("pi shutdown shows ended", lambda rows, s: rows[4] == before[s][4]
+                         and rows[5] == before[s][5] + 1)
         self.step("Claude waits", lambda: status(self.claude, self.a.pid, "waiting"), waiting)
         # Stop the active CPU window before replacing the observer PID.
         self.summary["activity_cpu_ms"] = round((self.samples[-1]["cpu"]-self.samples[1]["cpu"])*1000, 1)

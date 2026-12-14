@@ -59,8 +59,13 @@ public final class StatusDirectoryAdapter {
 
     /// Re-reads the directory now. Also called on system wake.
     public func rescan() {
-        let records = readSessionFiles().compactMap(parse)
-        let result = scanner.scan(records: records, previous: live, now: .now, quietLimit: quietLimit)
+        var records: [StatusRecord] = []
+        var unreadable = Set<Int32>()
+        for (pid, data) in readSessionFiles() {
+            if let record = data.flatMap(parse) { records.append(record) } else { unreadable.insert(pid) }
+        }
+        let result = scanner.scan(
+            records: records, unreadable: unreadable, previous: live, now: .now, quietLimit: quietLimit)
         live = result.live
 
         for key in result.quiet.subtracting(loggedQuiet) {
@@ -77,16 +82,17 @@ public final class StatusDirectoryAdapter {
         if !result.events.isEmpty { onEvents?(result.events) }
     }
 
-    private func readSessionFiles() -> [Data] {
+    /// Every `<pid>.json`, with nil contents when the file exists but can't be read.
+    private func readSessionFiles() -> [(pid: Int32, data: Data?)] {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])) ?? []
         return urls.compactMap { url in
             // Only `<pid>.json`. Skips anything else (Claude's `.key` files are never read).
-            guard url.pathExtension == "json", Int32(url.deletingPathExtension().lastPathComponent) != nil,
-                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size <= maxFileSize
+            guard url.pathExtension == "json", let pid = Int32(url.deletingPathExtension().lastPathComponent)
             else { return nil }
-            return try? Data(contentsOf: url)
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxFileSize
+            else { return (pid, nil) }
+            return (pid, try? Data(contentsOf: url))
         }
     }
 

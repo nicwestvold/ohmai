@@ -23,8 +23,11 @@ struct FakeTranscripts: TranscriptActivity {
 /// Claude files through the shared scanner, as the adapter does.
 struct ClaudeScan {
     let scanner: StatusRecordScanner
-    func scan(files: [Data], previous: [SessionKey: Activity], now: Date, quietLimit: TimeInterval) -> StatusRecordScanner.Result {
-        ClaudeSessions.scan(files: files, scanner: scanner, previous: previous, now: now, quietLimit: quietLimit)
+    func scan(
+        files: [Data], unreadable: Set<Int32> = [], previous: [SessionKey: Activity], now: Date, quietLimit: TimeInterval
+    ) -> StatusRecordScanner.Result {
+        ClaudeSessions.scan(
+            files: files, unreadable: unreadable, scanner: scanner, previous: previous, now: now, quietLimit: quietLimit)
     }
     func scan(files: [Data], previous: [SessionKey: Activity], now: Date) -> StatusRecordScanner.Result {
         scan(files: files, previous: previous, now: now, quietLimit: 3600)
@@ -143,11 +146,23 @@ struct ClaudeSessionScannerTests {
         #expect(result.live.isEmpty)
     }
 
-    @Test(arguments: [[], [Data("{".utf8)]])
-    func unreadableStatusReleasesWithoutClaimingExit(_ files: [Data]) {
-        let result = scanner(alive).scan(files: files, previous: [key: .busy], now: now)
+    @Test func unreadableStatusReleasesWithoutClaimingExit() {
+        let result = scanner(alive).scan(
+            files: [Data("{".utf8)], unreadable: [fixturePid], previous: [key: .busy], now: now, quietLimit: 3600)
         #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .unrecognized)])
         #expect(result.live.isEmpty)
+    }
+
+    @Test func removedFileIsAnExitEvenBeforeTheProcessEnds() {
+        // pi deletes its file on shutdown, a moment before the process exits.
+        let result = scanner(alive).scan(files: [], previous: [key: .busy], now: now)
+        #expect(result.events == [ActivityEvent(session: key, activity: .gone, at: now, reason: .exited)])
+    }
+
+    @Test func unreadableFileOfADeadProcessIsAnExit() {
+        let result = scanner(dead).scan(
+            files: [Data("{".utf8)], unreadable: [fixturePid], previous: [key: .busy], now: now, quietLimit: 3600)
+        #expect(result.events.map(\.reason) == [.exited])
     }
 
     @Test func missingFileAndDeadProcessConfirmExit() {
