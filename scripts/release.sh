@@ -22,6 +22,14 @@ fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 [[ -z "$(git status --porcelain)" ]] || fail "working tree has uncommitted changes; commit first so the build matches a commit"
 
+# Known vulnerabilities, disallowed licenses or unknown sources stop the release (deny.toml).
+step "Auditing Rust dependencies"
+if command -v mise >/dev/null; then
+  mise exec -- cargo deny --locked check || fail "dependency audit failed; see deny.toml"
+else
+  cargo deny --locked check || fail "dependency audit failed (needs cargo-deny; see mise.toml)"
+fi
+
 step "Generating project"
 xcodegen generate --quiet
 

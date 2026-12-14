@@ -1,0 +1,41 @@
+# Dependency audit for the Rust workspace (cargo-deny, pinned in mise.toml).
+# Run `mise run audit`. `scripts/release.sh` runs it first, so no release ships a
+# dependency with a known vulnerability or a license that isn't allowed here.
+# Fetches the RustSec advisory database (https://rustsec.org): a development-time
+# network access, never one by the app.
+
+[graph]
+all-features = true
+
+[advisories]
+# Vulnerabilities always fail. Unmaintained crates and yanked versions only warn,
+# so a stale notice can't block a release; review them when they appear.
+unmaintained = "none"
+yanked = "warn"
+ignore = []
+
+[licenses]
+# Permissive licenses compatible with ohmai's MIT license. Add one only after reading it.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unlicense",
+    "CC0-1.0",
+]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io. No git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

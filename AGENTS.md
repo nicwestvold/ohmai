@@ -13,7 +13,7 @@ When a decision changes, update the relevant doc in the same change.
 
 ## Stack
 
-- Rust 2024 workspace at the repo root. `crates/ohmai-core` owns observation, `crates/ohmai-usage` owns local usage accounting and `crates/ohmai-cli` builds the `ohmai` binary. Check with `cargo fmt --all --check`, `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+- Rust 2024 workspace at the repo root. `crates/ohmai-core` owns observation, `crates/ohmai-usage` owns local usage accounting and `crates/ohmai-cli` builds the `ohmai` binary. Check with `cargo fmt --all --check`, `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`. `mise run audit` checks dependencies against the RustSec advisories, the license allow list and crates.io-only sources (`deny.toml`); the release script runs it first. Add a license to the allow list only after reading it.
 - Swift 6 (strict concurrency), SwiftUI `MenuBarExtra`, `LSUIElement` (no Dock icon)
 - macOS 26+, Xcode 27
 - Not sandboxed (it reads `~/.claude`, `~/.codex`, `~/.pi`). Hardened runtime on.
@@ -77,7 +77,7 @@ Main components:
 `CFBundleVersion` is a monotonically increasing build number (the helper's stale-binary check and the release script depend on it). Never reuse or decrease it.
 
 ### Releases
-- `mise run release` runs `scripts/release.sh`: archive, Developer ID export, signature checks, notarize and staple the app, then a disk image (`.dmg`, with an Applications shortcut) that's signed, notarized and stapled too, plus its SHA-256. `mise run release-check` stops before uploading to Apple.
+- `mise run release` runs `scripts/release.sh`: dependency audit, archive, Developer ID export, signature checks, notarize and staple the app, then a disk image (`.dmg`, with an Applications shortcut) that's signed, notarized and stapled too, plus its SHA-256. `mise run release-check` stops before uploading to Apple.
 - Notarization credentials live in the login keychain as the notarytool profile `ohmai-notary` (override with `NOTARY_PROFILE`). Never put credentials in the repo.
 - After a release, tag it `build-<N>` and bump `CURRENT_PROJECT_VERSION`.
 - `mise run publish` attaches the disk image to a GitHub release on the `nicwestvold/ohmai` repo. It needs the `build-<N>` tag already pushed and never pushes anything itself; pushing is the user's call.

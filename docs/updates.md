@@ -22,9 +22,10 @@ Verified 2026-11-14, builds 5 → 6 → 7:
 
 `scripts/release.sh` (`mise run release`; `mise run release-check` stops before uploading to Apple):
 
-1. build the bundled session observer for Intel and Apple silicon, then archive the app
-2. Developer ID sign (app, observer and helper, hardened runtime), verified: team, runtime flag, no `get-task-allow`, helper plist present
-3. notarize (`notarytool --keychain-profile ohmai-notary`) + staple + Gatekeeper check. First accepted build: 0.1.0 (1), 2026-11-14.
-4. disk image (`.dmg` with an Applications shortcut), itself signed, notarized and stapled (+ SHA-256). Releases were zips up to build 11.
+1. audit the Rust dependencies (`cargo deny check`, see `deny.toml`): a known vulnerability, a license outside the allow list or a crate from anywhere but crates.io stops the release. Unmaintained and yanked crates only warn. It fetches the RustSec advisory database, so it needs the network, like notarization.
+2. build the bundled session observer for Intel and Apple silicon, then archive the app
+3. Developer ID sign (app, observer and helper, hardened runtime), verified: team, runtime flag, no `get-task-allow`, helper plist present
+4. notarize (`notarytool --keychain-profile ohmai-notary`) + staple + Gatekeeper check. First accepted build: 0.1.0 (1), 2026-11-14.
+5. disk image (`.dmg` with an Applications shortcut), itself signed, notarized and stapled (+ SHA-256). Releases were zips up to build 11.
 
 It refuses a dirty tree and a build number not above the latest `build-*` tag. Private candidates can be signed on a feature branch. Before public distribution, verify the app on Intel and Apple silicon, record idle and full-workday resource use, and check real sleep and wake. Merge the reviewed changes into `main` before building and tagging the public release. Always tag the exact commit used for the released image.

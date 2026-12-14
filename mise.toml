@@ -6,6 +6,7 @@
 xcodegen = "2.46.0"
 gh = "2.104.0"
 node = "24"  # only for trying the pi extension (see AGENTS.md)
+cargo-deny = "0.22.3"  # dependency audit: advisories, licenses, sources (deny.toml)
 
 [tasks.test]
 description = "Run the package tests (fast; no Xcode project needed)"
@@ -29,6 +30,10 @@ xcodebuild -project ohmai.xcodeproj -scheme ohmai -configuration Debug -derivedD
 description = "Build the Swift-only Debug app without Cargo"
 depends = ["project"]
 run = "xcodebuild -project ohmai.xcodeproj -scheme ohmai -configuration Debug -derivedDataPath build build"
+
+[tasks.audit]
+description = "Audit Rust dependencies: known vulnerabilities, licenses and sources (deny.toml)"
+run = "cargo deny --locked check"
 
 [tasks.release]
 description = "Archive, Developer ID sign, notarize, staple and zip into build/release/"
