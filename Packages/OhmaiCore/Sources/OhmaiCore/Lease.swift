@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Every lease expires: a busy lease when signals stop for `Prefs.signalTimeout`, a waiting
 /// lease at the earlier of that and `Prefs.waitingCap` after waiting started.
-/// Pid liveness and start-time checks are layered on by the session registry (build step 3).
+/// Pid liveness and start-time checks happen upstream, in the adapters and the observer.
 public struct Lease: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
         case busy

@@ -51,7 +51,7 @@ The **menu bar icon** must answer "is an agent running?" at a glance, without op
 The generic state list below still applies:
 - outline: no agents running
 - filled: agent(s) busy
-- dot badge: an agent is waiting on you
+- dot badge: an agent is waiting on you (from the session registry, so it stays after the waiting cap releases the lease)
 - distinct icon: ohmai is holding the Mac awake (lid-closed mode gets its own variant)
 
 The **dropdown** (built, 2026-11-15) is about agents and usage; it never mentions power:
@@ -59,8 +59,9 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 ```
  [Ω]  2 agents working                       ← headline: working / needs you / all quiet
       Claude Code · Codex                    ← which agents
-   ● ohmai          Claude Code      working · 8m
    ● gwt            Codex            needs you · 2m   (amber, hourglass)
+   ● ohmai          Claude Code      working · 8m
+   ● notes          Claude Code      done · 20m       (dimmed)
  ───────────────────────────────────────────────
  November so far
  $6,061 est.               ▂▅▇▅▃▁ · · · ·    ← daily columns over a soft area for last month
@@ -73,6 +74,7 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
  ⏻ Quit ohmai                             ⌘Q
 ```
 
+- **Session rows** (2026-12-14) come from the `SessionRegistry`: what was observed, not what holds a lease. So a wait past the waiting cap stays listed and keeps its badge, and an exit doesn't vanish silently. Rows read "needs you · 2h", "working · 9m", "quiet · 1h" (busy with no sign of work past the quiet limit), "done · 4m" (turn finished), "unconfirmed" (the source was lost or only partly checked) and "exited · 3m" or "ended · 3m". Order: needs you, working, quiet, done, unconfirmed, ended; done, unconfirmed and ended rows are dimmed. Ended and unconfirmed rows stay 15 minutes; a done session that ends just leaves. At most 10 rows, then "and N more". In memory only.
 - **Sessions** lead with the project; the agent is the second line. Each agent has a fixed categorical color (Claude blue, Codex orange, pi aqua), validated for color-vision deficiency in light and dark, always next to its name. Amber is reserved for "needs you".
 - **Month comparison:** the hero figure is month-to-date; the change is against the same days of last month, which is fairer than against the whole month. It's hidden while history is partial. Bars put both months on one scale, so they stay informative past 100%. Hover a bar or a sparkline column for the numbers; hover "est." for the explanation.
 - **Settings** is a sidebar window (General · Agents · Advanced) that's freed when closed. General: the app, launch at login, footprint, uninstall. Agents: what's watched, and the pi extension. Advanced: idle sleep, session timeouts, lid closed.
@@ -89,6 +91,7 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 | **Session** | One running agent instance, identified by agent, session id and pid |
 | **Activity** | A session's state: `busy`, `waiting` (on the user), `idle`, `gone` |
 | **Lease** | A time-boxed claim to stay awake, renewed by signals from a busy or waiting session. It expires if the signals stop. |
+| **Session registry** | What each session was last seen doing, for display: working, waiting, done, quiet, unconfirmed or ended. Bounded, in memory, and never decides power. |
 | **Policy** | A pure function from (leases, power state, prefs) to a decision |
 | **Assertion** | The OS-level effect: an IOKit power assertion, or lid-closed mode |
 | **Ledger** | Local SQLite store of usage records and limit snapshots |
@@ -98,8 +101,8 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 
 ```
  Claude status files ─┐
- Codex rollout files ─┼─► Adapters ─► LeaseBook ─┬─► Session display
- pi status files ─────┘                          └─► Policy ─┬─► AssertionManager
+ Codex rollout files ─┼─► Adapters ─┬─► SessionRegistry ─► Session display
+ pi status files ─────┘             └─► LeaseBook ─► Policy ─┬─► AssertionManager
                                                              └─► LidSession (XPC)
  Transcripts ─► UsageImporter ─► Ledger (SQLite) ─► Usage display
 ```
@@ -116,7 +119,7 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 ## Activity and leases
 
 - Swift keeps source evidence separate from full process rechecks. Only partial or unavailable reports trigger independent Swift observation for that provider. Expired signals release the lease. Three unexpected child failures in two minutes select Swift for the rest of this launch. Missing sessions release immediately. A failed stream clears existing claims before retrying.
-- `busy` and `waiting` grant or renew a lease. `idle` and `gone` release it.
+- `busy` and `waiting` grant or renew a lease. `idle` and `gone` release it. A `gone` event can say why (exited, quiet, finished, unrecognized status); leases ignore the reason, and the session registry shows it.
 - **A lease expires** if any of these happen:
   - no signal for N minutes (default 10)
   - the pid is dead

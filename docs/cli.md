@@ -41,7 +41,7 @@ crates/
     tests/                      executable tests
 App/Debug/CLIComparison.swift   opt-in Debug wiring and aggregate diagnostics
 Packages/OhmaiCore/
-  Sources/OhmaiObserver/        child lifecycle, v1 stream reader, lease projection and Debug comparison
+  Sources/OhmaiObserver/        child lifecycle, v1 stream reader, lease and registry projection, Debug comparison
   Tests/OhmaiObserverTests/     synthetic comparisons and failure cases
 App/, Packages/, LidHelper/     Swift app, Swift packages and root helper
 Config/, project.yml, scripts/  existing Mac build and release tooling
@@ -58,8 +58,10 @@ Codex rollouts ──────┘          │
                                                      WatchClient
                                                           │
                                               Swift session projection
-                                                          │
-                                                    LeaseBook ─► UI and Policy
+                                                    │           │
+                                              LeaseBook    SessionRegistry
+                                                    │           │
+                                                 Policy      menu rows
 ```
 
 The [model](../crates/ohmai-core/src/model.rs) groups sessions by provider so a failed scan remains visible even when another succeeds. Provider plus session ID identifies a conversation. A process is a separate observation and a PID alone cannot establish identity. Keep the time of the scan distinct from the last source evidence and the start of the reported activity. A new scan of an old rollout cannot establish fresh progress.
@@ -95,6 +97,8 @@ The release script embeds a signed, universal `ohmai-observer` in `Contents/MacO
 The app clears leases on disconnect or wake. Wake starts a fresh child immediately. The first two unexpected losses in two minutes retry after five and ten seconds. A second consecutive loss without a ready snapshot activates Swift while retrying. Three losses within two minutes, even across ready snapshots, switch to Swift until relaunch. Deliberate wake restarts do not count as failures. A [startup preference](install.md#troubleshooting-session-detection) disables the child entirely. Quitting stops the child.
 
 For complete reports Swift requires a live process, timestamped evidence and a known activity. Codex needs an open turn with a live writer. Conversation identity survives subsequent appends. Only partial or unavailable coverage starts an independent Swift watcher for that provider. A complete report takes ownership back and releases the fallback watcher.
+
+The menu's rows come from a separate projection into `SessionRegistry`, which never affects power. It takes every row of a complete report, including finished turns. A Claude or pi session missing from a complete report has exited. A failed process check, an unknown status, incomplete coverage or a lost stream marks rows unconfirmed and never ended. A finished Codex turn appears only for a session this app run saw working, and only within the quiet limit, because Codex keeps a day of rollouts.
 
 The app-owned stream includes `checked_at_ms`, the timestamp of the last full discovery with fresh PID and writer checks. The existing minute reconciliation emits a replacement snapshot for live active sessions even when their status is unchanged. Standalone watch output is unchanged. Heartbeats and unrelated file changes cannot advance this timestamp.
 

@@ -18,7 +18,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
-    <img src="docs/images/menu-light.png" width="388" alt="The ohmai dropdown: three agents working, one waiting on you, and this month's estimated cost against last month">
+    <img src="docs/images/menu-light.png" width="388" alt="The ohmai dropdown: three agents working, one waiting on you, one finished, and this month's estimated cost against last month">
   </picture>
 </p>
 
