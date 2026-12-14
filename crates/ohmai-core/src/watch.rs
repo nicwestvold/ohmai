@@ -419,7 +419,9 @@ mod tests {
         assert_eq!(activity(&watch), Some(Activity::Working));
 
         // Status changes and health ticks well inside the reconciliation interval.
-        let mut saw_change = false;
+        // The session starts busy, so only waiting followed by busy proves a refresh ran.
+        let mut saw_waiting = false;
+        let mut saw_return = false;
         let mut waiting = false;
         while started.elapsed() < Duration::from_millis(900) {
             waiting = !waiting;
@@ -437,14 +439,13 @@ mod tests {
                     "a partial pass advanced the check"
                 );
             }
-            let expected = if waiting {
-                Activity::Waiting
-            } else {
-                Activity::Working
-            };
-            saw_change |= activity(&watch) == Some(expected);
+            match activity(&watch) {
+                Some(Activity::Waiting) if waiting => saw_waiting = true,
+                Some(Activity::Working) if !waiting && saw_waiting => saw_return = true,
+                _ => {}
+            }
         }
-        assert!(saw_change, "change-driven refresh never ran");
+        assert!(saw_waiting && saw_return, "change-driven refresh never ran");
 
         while started.elapsed() < timing.reconcile + Duration::from_millis(500) {
             watch.wait();
