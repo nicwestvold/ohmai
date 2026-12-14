@@ -40,6 +40,24 @@ OHMAI_COMPARE_CLI=1 "$app/Contents/MacOS/ohmai"
 
 In Console, filter on subsystem `com.westvold.ohmai.debug` and category `observer`. See [diagnostic counts and limitations](cli.md#evaluate-mac-integration). The client rejects mixed scratch roots. With no overrides, launching the comparison build with `OHMAI_COMPARE_CLI=1` selects normal live observation. Leave that variable unset to run Swift alone.
 
+## Measure the three observation configurations
+
+Build the comparison app with `mise run build-observer`, quit any other Debug copy, then run the following on macOS.
+
+```sh
+python3 scripts/check-observers.py
+```
+
+This launches the same Debug menu bar app three times, sequentially. Each trial has a fresh temporary home, synthetic status files and rollouts, isolated preferences, a scratch Swift usage ledger and fake power and lid interfaces. No real sleep or power setting changes are needed. The CLI importer stays disabled. Use `--modes swift both rust` to select the order or a subset and `--idle 5` for a quick smoke test. Each default trial waits two seconds for startup to settle and samples one minute of idle time.
+
+- `swift` starts the shipping Swift adapters.
+- `both` runs Swift and the bundled CLI in parallel. Swift drives the menu.
+- `rust` leaves the Swift session adapters stopped. The CLI feeds an experimental, synthetic-only menu preview. The Swift UI, policy, fake assertions and Swift usage importer still run.
+
+The harness verifies Claude and Pi state transitions, two processes sharing a session and project, an old start timestamp simulating PID reuse, quiet status, clean exit, crash, Codex completion and interruption, truncation and same-size replacement. It invokes the wake handler directly, terminates the observer, and requires a fresh child and restored state. It fails on missed transitions and status process exits taking over one second. The benchmark uses aggregate counts, with exact identity checks covered in the Swift suite.
+
+Each trial prints JSON. Startup measures process launch to observation readiness, before first menu interaction. Latencies cover file write through receipt of the corresponding aggregate state, before the comparison log settling delay. The median excludes exits and simulated wake. Darwin process counters cover the app plus its current observer child and exclude synthetic agents. CPU percent uses one core. Active CPU milliseconds cover the Claude and Pi steps before wake replaces the child. Physical footprint and RSS are reported separately because RSS can double count shared pages. Peak footprint is sampled at step boundaries. Wakeup counts distinguish package idle wakeups from interrupt wakeups. Repeat trials before interpreting small differences.
+
 ## Signing
 
 To sign with your own Apple team, copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and set `OHMAI_TEAM_ID`. The lid helper's caller check is built from that value.

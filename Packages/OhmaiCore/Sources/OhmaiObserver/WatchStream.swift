@@ -3,7 +3,7 @@ import Foundation
 import OhmaiCore
 
 /// The comparison needs identities and state only. Project paths never cross this boundary.
-struct WatchSnapshot: Decodable, Sendable {
+public struct WatchSnapshot: Decodable, Sendable {
     let version: Int
     let mode: String
     let reports: [Report]
@@ -20,6 +20,8 @@ struct WatchSnapshot: Decodable, Sendable {
         let activity: String
         let turn: String
         let liveness: String
+        var activity_since_ms: Int64?
+        var last_evidence_at_ms: Int64?
     }
 }
 

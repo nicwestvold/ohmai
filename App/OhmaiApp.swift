@@ -2,7 +2,11 @@ import SwiftUI
 
 @main
 struct OhmaiApp: App {
+    #if DEBUG
+    @State private var model = ObserverBenchmark.makeModel()
+    #else
     @State private var model = AppModel()
+    #endif
 
     var body: some Scene {
         MenuBarExtra {

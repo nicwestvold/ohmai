@@ -19,6 +19,9 @@ public final class ObserverComparison {
     private var watchdog: Task<Void, Never>?
     private var refresh: Task<Void, Never>?
     private var process: Process?
+    // The benchmark measures delivery before the comparison settling delay.
+    public var compareSwift = true
+    public var onBenchmarkSnapshot: (@MainActor (WatchSnapshot?, Int32?) -> Void)?
     private var lastFrame: ContinuousClock.Instant = .now
 
     public init(
@@ -74,6 +77,7 @@ public final class ObserverComparison {
                 lastFrame = .now
                 if let snapshot {
                     self.snapshot = snapshot
+                    onBenchmarkSnapshot?(snapshot, child.processIdentifier)
                     scheduleComparison()
                 }
             }
@@ -107,12 +111,14 @@ public final class ObserverComparison {
 
     public func restart() {
         stop()
+        onBenchmarkSnapshot?(nil, nil)
         publish(nil)
         start()
     }
 
     private func disconnected() {
         stop()
+        onBenchmarkSnapshot?(nil, nil)
         publish(nil)
         task = Task { [weak self, retry] in
             try? await Task.sleep(for: retry)
@@ -125,7 +131,7 @@ public final class ObserverComparison {
     /// Let both filesystem observers settle before comparing. Heartbeats never
     /// refresh state, and repeated matches never generate a stream of logs.
     private func scheduleComparison() {
-        guard snapshot != nil, refresh == nil else { return }
+        guard compareSwift, snapshot != nil, refresh == nil else { return }
         refresh = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, let self, let snapshot else { return }

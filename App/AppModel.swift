@@ -37,6 +37,9 @@ final class AppModel {
 
     #if DEBUG
     @ObservationIgnored private let comparison = CLIComparison.make()
+    private var useSwiftAdapters: Bool { ObserverBenchmark.mode != .rust }
+    #else
+    private var useSwiftAdapters: Bool { true }
     #endif
     @ObservationIgnored private let assertions: AssertionManager
     @ObservationIgnored private let claude: StatusDirectoryAdapter
@@ -92,13 +95,7 @@ final class AppModel {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.claude.rescan()
-                self?.codex.rescan()
-                self?.pi.rescan()
-                self?.reevaluate()
-                #if DEBUG
-                self?.comparison?.restart()
-                #endif
+                self?.resumeObservation()
             }
         }
         claude.onEvents = { [weak self] in self?.handle($0) }
@@ -107,17 +104,45 @@ final class AppModel {
         claude.quietLimit = prefsStore.prefs.busyQuietLimit
         codex.quietLimit = prefsStore.prefs.busyQuietLimit
         pi.quietLimit = prefsStore.prefs.busyQuietLimit
-        claude.start()
-        codex.start()
-        pi.start()
+        if useSwiftAdapters {
+            claude.start()
+            codex.start()
+            pi.start()
+        }
         usage.start()
         launchAtLogin.applyDefaultIfNeeded()
         restoreLidHelperIfNeeded()
         reevaluate()
         #if DEBUG
+        if let mode = ObserverBenchmark.mode {
+            guard mode == .swift || comparison != nil else { exit(2) }
+            comparison?.compareSwift = mode != .rust
+            comparison?.onBenchmarkSnapshot = { [weak self] snapshot, child in
+                guard let self else { return }
+                let preview = snapshot?.preview(now: .now, prefs: self.prefsStore.prefs) ?? LeaseBook()
+                if mode == .rust {
+                    self.leaseBook = preview
+                    self.reevaluate()
+                }
+                ObserverBenchmark.emit(snapshot == nil ? "lost" : "rust", preview, child: child)
+            }
+            ObserverBenchmark.connect(self)
+        }
         comparison?.start()
         Snapshots.runIfRequested(model: self)
         Snapshots.memoryProbeIfRequested(model: self)
+        #endif
+    }
+
+    func resumeObservation() {
+        if useSwiftAdapters {
+            claude.rescan()
+            codex.rescan()
+            pi.rescan()
+        }
+        reevaluate()
+        #if DEBUG
+        comparison?.restart()
         #endif
     }
 
@@ -125,7 +150,9 @@ final class AppModel {
         #if DEBUG
         // Debug builds only: point at a scratch directory for manual testing.
         if let dir = ProcessInfo.processInfo.environment["OHMAI_CLAUDE_SESSIONS_DIR"] {
-            return ClaudeSessions.makeAdapter(directory: URL(fileURLWithPath: dir, isDirectory: true))
+            let directory = URL(fileURLWithPath: dir, isDirectory: true)
+            return ClaudeSessions.makeAdapter(
+                directory: directory, projects: directory.deletingLastPathComponent().appending(path: "projects"))
         }
         #endif
         return ClaudeSessions.makeAdapter()
@@ -182,6 +209,7 @@ final class AppModel {
         for event in events { leaseBook.apply(event, now: now) }
         reevaluate()
         #if DEBUG
+        if ObserverBenchmark.mode != nil { ObserverBenchmark.emit("swift", leaseBook) }
         comparison?.observe(events)
         #endif
     }
@@ -189,7 +217,7 @@ final class AppModel {
     func reevaluate() {
         let now = Date.now
         let prefs = prefsStore.prefs
-        if claude.quietLimit != prefs.busyQuietLimit {
+        if useSwiftAdapters && claude.quietLimit != prefs.busyQuietLimit {
             claude.quietLimit = prefs.busyQuietLimit
             codex.quietLimit = prefs.busyQuietLimit
             pi.quietLimit = prefs.busyQuietLimit

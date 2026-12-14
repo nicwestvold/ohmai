@@ -10,13 +10,15 @@ public enum ClaudeSessions {
     }
 
     @MainActor
-    public static func makeAdapter(directory: URL = defaultDirectory) -> StatusDirectoryAdapter {
+    public static func makeAdapter(
+        directory: URL = defaultDirectory, projects: URL = ClaudeTranscriptActivity.defaultProjectsDirectory
+    ) -> StatusDirectoryAdapter {
         StatusDirectoryAdapter(
             name: "claude",
             directory: directory,
             maxFileSize: ClaudeSessionFile.maxSize,
             parse: { ClaudeSessionFile.parse($0)?.record },
-            transcripts: ClaudeTranscriptActivity())
+            transcripts: ClaudeTranscriptActivity(projects: projects))
     }
 
     /// Parses and scans in one step. Used by tests against fixtures.

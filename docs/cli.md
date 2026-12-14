@@ -88,7 +88,7 @@ Use [agent integration notes](agent-integrations.md) and [sanitized Swift fixtur
 
 The [optional comparison build](building.md#compare-the-swift-adapters-and-rust-observer) runs `watch --json` with `OHMAI_WATCH_USAGE=0` and the same home as Swift. This prevents a second importer, app-ledger seeding and CLI ledger writes. There is no extra service. Quitting the app stops the child. Wake triggers a fresh child after the Swift rescan.
 
-The client decodes only provider, coverage and session identity and state. It accepts a v1 live snapshot at sequence zero followed by readiness. Updates replace all prior observations. Heartbeats only establish responsiveness. A gap, malformed frame, EOF, 15 seconds of silence, a line over 8 MiB or overflow of the four-frame queue invalidates the stream. Retry starts after five seconds. No child output goes directly to logs or the lease book.
+The client decodes only provider, coverage and session identity and state. It accepts a v1 live snapshot at sequence zero followed by readiness. Updates replace all prior observations. Heartbeats only establish responsiveness. A gap, malformed frame, EOF, 15 seconds of silence, a line over 8 MiB or overflow of the four-frame queue invalidates the stream. Retry starts after five seconds. The ordinary comparison never feeds the lease book. No raw child output is logged.
 
 Diagnostics compare Swift adapter events before lease expiry against the latest snapshot after a 500 ms settling period. Changes on the two sides can arrive at different times. A transient difference can resolve in the next comparison. Incomplete provider coverage skips the provider. Logs contain provider names and aggregate counts only.
 
@@ -96,6 +96,22 @@ Diagnostics compare Swift adapter events before lease expiry against the latest 
 - Codex matches by conversation because one writer can hold multiple rollouts. `openTurns` counts open turns independently of activity. A closed or interrupted turn still claimed by Swift counts as `different`. An open turn alone never means the process is working.
 - `swiftOnly` and `cliOnly` count unmatched Swift states and unmatched comparable CLI rows respectively. Closed Codex history without a Swift claim is expected.
 
-Before switching any defaults, measure combined overhead and check disagreements across quiet periods, interrupted turns, process exits and sleep/wake. Keep policy and lease expiry in Swift. Reconcile usage independently before considering a single shared importer.
+The [three-configuration benchmark](building.md#measure-the-three-observation-configurations) additionally exercises a Rust-driven Swift menu against synthetic inputs. Its Debug-only preview accepts complete coverage, a live PID and timestamped evidence. Codex also needs a live rollout writer for an open turn. A disconnect clears the preview. An unchanged timestamp never renews a claim. This is deliberately conservative. Swift can extend a busy session with transcript modification times and can track a long wait from repeated observations. The preview can expire earlier because status evidence alone may be old.
+
+Before switching defaults, check longer waits, quiet but active agents, partial coverage and actual sleep/wake behavior. Keep policy and lease expiry in Swift. Reconcile usage independently before considering a single shared importer.
 
 Defer a shared daemon, native Rust bindings and persistent session history until a specific need justifies them.
+
+### First comparison on Apple silicon, 2026-12-14
+
+One sequential run of `python3 scripts/check-observers.py --idle 60 --modes both swift rust` used the same Debug menu bar executable for all three configurations. The Rust child was built with release optimizations. Numbers include both processes where applicable. See [measurement definitions](building.md#measure-the-three-observation-configurations).
+
+| Mode | Ready | Idle physical footprint | Sampled peak | Idle CPU | Package idle / interrupt wakeups | Median file update |
+|---|---:|---:|---:|---:|---:|---:|
+| Swift | 78 ms | 16.63 MiB | 17.49 MiB | 0.053% | 0 / 14 | 1,014 ms |
+| Both | 197 ms | 19.50 MiB | 20.27 MiB | 0.191% | 0 / 24 | Swift 1,018 ms, Rust 217 ms |
+| Rust with Swift menu | 127 ms | 19.56 MiB | 20.44 MiB | 0.073% | 2 / 26 | 219 ms |
+
+All three completed 20 synthetic transitions. Both configurations with a child also recovered after a forced observer exit. The pilot exposed a Swift cursor error after an equal-length Codex replacement and almost five seconds of Rust exit detection lag. After the fixes, the Rust-driven preview cleared a Pi crash in 12 ms and a Claude exit in 9 ms. The Swift adapter re-read the replacement and released the old turn.
+
+These measurements describe this workload. Consecutive writes exercise different coalescing intervals. The first app launch can have colder caches. Startup, memory and wakeups need repeated trials before drawing conclusions about small differences. The test simulated a wake callback, used fake power controls, and did not exercise real sleep or long-term renewal. The side-by-side mode is for diagnosis only. Keep the shipping default unchanged while testing sustained evidence and expiry.
