@@ -223,3 +223,68 @@ struct LeaseActivitySinceTests {
         #expect(book.leases[0].activitySince == t0.plus(minutes: 11))
     }
 }
+
+/// A process recheck renews the signal. Only the source's own writes move the quiet limit.
+@Suite("LeaseBook source evidence")
+struct LeaseEvidenceTests {
+    private func busy(at: Date) -> ActivityEvent {
+        ActivityEvent(session: key(), activity: .busy, at: at)
+    }
+
+    @Test func recheckedBusyStopsAtTheQuietLimitFromEvidence() {
+        var book = LeaseBook()
+        for minute in stride(from: 0.0, through: 55, by: 5) {
+            let now = t0.plus(minutes: minute)
+            book.apply(busy(at: now), now: now, lastEvidenceAt: t0)
+        }
+        #expect(book.leases[0].lastSignalAt == t0.plus(minutes: 55))
+        #expect(book.leases[0].expiresAt(prefs: .default) == t0.plus(minutes: 60))
+        #expect(book.prune(at: t0.plus(minutes: 60), prefs: .default).count == 1)
+        #expect(book.leases.isEmpty)
+    }
+
+    @Test func signalTimeoutStillAppliesBetweenRechecks() {
+        var book = LeaseBook()
+        book.apply(busy(at: t0), now: t0, lastEvidenceAt: t0)
+        #expect(book.leases[0].expiresAt(prefs: .default) == t0.plus(minutes: 10))
+    }
+
+    @Test func newerEvidenceExtendsAndOlderEvidenceShortens() {
+        var book = LeaseBook()
+        book.apply(busy(at: t0), now: t0, lastEvidenceAt: t0)
+        let later = t0.plus(minutes: 55)
+        book.apply(busy(at: later), now: later, lastEvidenceAt: t0.plus(minutes: 50))
+        #expect(book.leases[0].expiresAt(prefs: .default) == t0.plus(minutes: 65))
+        let next = t0.plus(minutes: 58)
+        book.apply(busy(at: next), now: next, lastEvidenceAt: t0)
+        #expect(book.leases[0].expiresAt(prefs: .default) == t0.plus(minutes: 60))
+    }
+
+    @Test func futureEvidenceCannotPushTheQuietLimitOut() {
+        var book = LeaseBook()
+        book.apply(busy(at: t0), now: t0, lastEvidenceAt: t0.plus(minutes: 600))
+        #expect(book.leases[0].lastEvidenceAt == t0)
+        #expect(book.leases[0].expiresAt(prefs: .default) == t0.plus(minutes: 10))
+    }
+
+    @Test func eventsWithoutEvidenceKeepSignalOnlyExpiry() {
+        var book = LeaseBook()
+        book.apply(busy(at: t0), now: t0)
+        book.apply(busy(at: t0.plus(minutes: 55)), now: t0.plus(minutes: 55))
+        #expect(book.leases[0].lastEvidenceAt == nil)
+        #expect(book.leases[0].expiresAt(prefs: .default) == t0.plus(minutes: 65))
+    }
+
+    @Test func waitingCapIgnoresRechecksAndEvidence() {
+        var book = LeaseBook()
+        let wait = ActivityEvent(session: key(), activity: .waiting, at: t0, since: t0)
+        book.apply(wait, now: t0, lastEvidenceAt: t0)
+        for minute in stride(from: 5.0, through: 55, by: 5) {
+            let now = t0.plus(minutes: minute)
+            let renewed = ActivityEvent(session: key(), activity: .waiting, at: now, since: t0)
+            book.apply(renewed, now: now, lastEvidenceAt: t0)
+        }
+        #expect(book.leases[0].kind == .waiting(since: t0))
+        #expect(book.leases[0].expiresAt(prefs: .default) == t0.plus(minutes: 60))
+    }
+}

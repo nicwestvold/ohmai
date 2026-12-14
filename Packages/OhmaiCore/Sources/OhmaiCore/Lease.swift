@@ -71,8 +71,13 @@ public struct LeaseBook: Sendable, Equatable {
     ///
     /// The agent-reported `since` is clamped to `at` and only ever moves the waiting cap's
     /// start *earlier*, so it can shorten a waiting lease but never extend one.
+    ///
+    /// `lastEvidenceAt` is the source's own last write, kept apart from a process recheck
+    /// that renews `at`. A busy lease never outlives the quiet limit measured from it.
+    /// It is clamped to `at` too, so a skewed source can't push the quiet limit out.
     public mutating func apply(_ event: ActivityEvent, now: Date, lastEvidenceAt: Date? = nil) {
         let at = min(event.at, now)
+        let lastEvidenceAt = lastEvidenceAt.map { min($0, at) }
         let since = min(event.since ?? lastEvidenceAt ?? at, at)
         let key = event.session
 
