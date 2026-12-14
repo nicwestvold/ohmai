@@ -33,6 +33,8 @@ final class AppModel {
     let launchAtLogin = LaunchAtLogin()
 
     private(set) var leaseBook = LeaseBook()
+    /// What the menu shows. Fed from the same inputs as `leaseBook`, but never decides power.
+    private(set) var registry = SessionRegistry()
     private(set) var decision: Decision = .allowSleep(.noLeases)
     private(set) var assertionError: AssertionError?
 
@@ -139,12 +141,15 @@ final class AppModel {
                         adapters.removeAll()
                         leaseBook = LeaseBook()
                     }
+                    // The Swift adapters confirm what they still see.
+                    registry.unconfirm(agents: Set(Agent.allCases), now: .now)
                     refreshSessions()
                 } else if snapshot == nil && !disconnected {
                     // Never keep a lease from a dead child. If the retry also
                     // fails, use fresh Swift scans until the next ready frame.
                     adapters.removeAll()
                     leaseBook = LeaseBook()
+                    registry.unconfirm(agents: Set(Agent.allCases), now: .now)
                     reevaluate()
                 } else {
                     refreshSessions()
@@ -237,6 +242,8 @@ final class AppModel {
     var iconState: MenuBarIconState {
         // Shades only once the helper has actually engaged, not merely when the policy wants it.
         if lidSession.isEngaged { return .shades }
+        // A wait past the waiting cap no longer holds a lease, but it still needs you.
+        if registry.rows.contains(where: \.needsUser) { return .waiting }
         let leases = leaseBook.leases
         if leases.contains(where: { !$0.isBusy }) { return .waiting }
         if !leases.isEmpty { return .working }
@@ -246,7 +253,7 @@ final class AppModel {
     var headerFace: HeaderFace {
         if lidSession.isEngaged { return .shades }
         let leases = leaseBook.leases
-        guard !leases.isEmpty else { return .asleep }
+        guard !leases.isEmpty else { return registry.rows.contains(where: \.needsUser) ? .oh : .asleep }
         if case .allowSleep(let reason) = decision, reason.overridesAgents { return .drowsy }
         if leases.contains(where: { !$0.isBusy }) { return .oh }
         return .focused
@@ -256,8 +263,11 @@ final class AppModel {
         let prefs = prefsStore.prefs
         let providers: Set<Agent>
         if let snapshot {
+            let now = Date.now
+            snapshot.apply(
+                to: &registry, swiftProviders: Set(adapters.keys), now: now, quietLimit: prefs.busyQuietLimit)
             providers = snapshot.apply(
-                to: &leaseBook, swiftProviders: Set(adapters.keys), now: .now, prefs: prefs)
+                to: &leaseBook, swiftProviders: Set(adapters.keys), now: now, prefs: prefs)
         } else {
             providers = observer == nil || disconnected ? Set(Agent.allCases) : []
         }
@@ -286,7 +296,10 @@ final class AppModel {
     /// Entry point for adapters. One reevaluation per batch.
     func handle(_ events: [ActivityEvent]) {
         let now = Date.now
-        for event in events { leaseBook.apply(event, now: now) }
+        for event in events {
+            leaseBook.apply(event, now: now)
+            registry.apply(event, now: now)
+        }
         if !updatingAdapters { reevaluate() }
         #if DEBUG
         if ObserverBenchmark.mode != nil { ObserverBenchmark.emit("swift", leaseBook) }
@@ -298,12 +311,15 @@ final class AppModel {
         let now = Date.now
         let prefs = prefsStore.prefs
         leaseBook.prune(at: now, prefs: prefs)
+        registry.prune(now: now)
         let next = Policy.decide(leases: leaseBook.leases, power: powerState, prefs: prefs, now: now)
         if next != decision { decision = next }
         assertions.apply(decision, keepDisplayAwake: prefs.keepDisplayAwake)
         assertionError = assertions.lastError
         lidSession.apply(decision, batteryFloorPercent: prefs.lidClosedBatteryFloorPercent)
-        scheduleExpiryCheck(at: leaseBook.nextExpiry(prefs: prefs), now: now)
+        // Leases decide power; registry deadlines only drop ended and unconfirmed rows.
+        let deadlines = [leaseBook.nextExpiry(prefs: prefs), registry.nextDeadline].compactMap { $0 }
+        scheduleExpiryCheck(at: deadlines.min(), now: now)
     }
 
     /// Replacing the app (a manual update) drops the helper's registration. If the user had

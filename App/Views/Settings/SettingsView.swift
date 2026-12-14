@@ -234,7 +234,7 @@ struct AgentsTab: View {
     }
 
     private func running(_ agent: OhmaiCore.Agent) -> Int {
-        model.leaseBook.leases.filter { $0.session.agent == agent }.count
+        model.registry.rows.filter { $0.key.agent == agent && $0.isCurrent }.count
     }
 }
 

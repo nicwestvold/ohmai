@@ -44,6 +44,10 @@ public struct SessionRow: Sendable, Equatable {
     public internal(set) var heldUntil: Date?
 
     public var isCurrent: Bool { condition == .current }
+    public var hasEnded: Bool {
+        if case .ended = condition { return true }
+        return false
+    }
     public var needsUser: Bool { condition == .current && observed == .waiting }
 }
 
@@ -228,10 +232,7 @@ public struct SessionRegistry: Sendable, Equatable {
         for row in victims.prefix(rowsByKey.count - Self.maxRows) { rowsByKey[row.key] = nil }
     }
 
-    private static func isEnded(_ row: SessionRow) -> Bool {
-        if case .ended = row.condition { return true }
-        return false
-    }
+    private static func isEnded(_ row: SessionRow) -> Bool { row.hasEnded }
 
     private static func rank(_ row: SessionRow) -> Int {
         switch row.condition {

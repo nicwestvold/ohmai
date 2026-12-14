@@ -146,4 +146,12 @@ struct RegistryProjectionTests {
         #expect(registry.rows.first?.since == Date(timeIntervalSince1970: 9000))
         #expect(registry.rows.first?.needsUser == true)
     }
+
+    @Test func aSwiftAdapterOwnsItsProvidersRows() {
+        var registry = SessionRegistry()
+        project(snapshot([row()]), into: &registry)
+        snapshot([], coverage: "partial").apply(
+            to: &registry, swiftProviders: [.claude], now: now.addingTimeInterval(5), quietLimit: quiet)
+        #expect(registry.rows.first?.condition == .current)
+    }
 }

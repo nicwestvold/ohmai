@@ -76,11 +76,15 @@ extension WatchSnapshot {
     ///
     /// A finished Codex turn is shown only for a session this app run already tracks, and only
     /// within the quiet limit: Codex keeps a day of rollouts, and old ones aren't news.
-    public func apply(to registry: inout SessionRegistry, now: Date, quietLimit: TimeInterval) {
+    ///
+    /// Rows of a provider a Swift adapter has taken over are left to that adapter.
+    public func apply(
+        to registry: inout SessionRegistry, swiftProviders: Set<Agent> = [], now: Date, quietLimit: TimeInterval
+    ) {
         for report in reports {
             guard let agent = Agent(rawValue: report.provider) else { continue }
             guard report.coverage == "complete" else {
-                registry.unconfirm(agents: [agent], now: now)
+                if !swiftProviders.contains(agent) { registry.unconfirm(agents: [agent], now: now) }
                 continue
             }
             var present = Set<SessionKey>()
