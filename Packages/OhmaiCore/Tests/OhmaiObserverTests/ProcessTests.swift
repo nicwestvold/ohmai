@@ -81,6 +81,56 @@ struct ProcessTests {
         #expect(starts.split(separator: "\n").count == 3)
     }
 
+    @Test func everyLaunchIsVerifiedAndARefusalStopsForGood() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tool = home.appending(path: "observer")
+        try """
+        #!/bin/sh
+        echo $$ >> "$HOME/starts"
+        echo '{"version":1,"seq":0,"event":"snapshot","snapshot":{"version":1,"mode":"live","reports":[{"provider":"claude","coverage":"complete","sessions":[]},{"provider":"codex","coverage":"absent","sessions":[]},{"provider":"pi","coverage":"absent","sessions":[]}]}}'
+        echo '{"version":1,"seq":1,"event":"ready"}'
+        exit 1
+        """.write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        // The first launch passes. The file is then treated as replaced.
+        var checks = [URL]()
+        let client = WatchClient(executable: tool, home: home, retry: .milliseconds(80)) { url in
+            checks.append(url)
+            return checks.count == 1
+        }
+        var states = [Bool]()
+        client.onSnapshot = { frame, _ in states.append(frame != nil) }
+        client.start()
+        defer { client.stop() }
+        try await eventually { client.exhausted }
+        // Neither a wake restart nor a direct start may launch or check again.
+        client.restart()
+        client.start()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(checks == [tool, tool])
+        #expect(states == [true, false, false])
+        let starts = try String(contentsOf: home.appending(path: "starts"), encoding: .utf8)
+        #expect(starts.split(separator: "\n").count == 1)
+    }
+
+    @Test func refusedFirstLaunchNeverRuns() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tool = home.appending(path: "observer")
+        try "#!/bin/sh\necho $$ >> \"$HOME/starts\"\n".write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        let client = WatchClient(executable: tool, home: home, retry: .milliseconds(80)) { _ in false }
+        var states = [Bool]()
+        client.onSnapshot = { frame, _ in states.append(frame != nil) }
+        client.start()
+        defer { client.stop() }
+        #expect(client.exhausted)
+        #expect(states == [false])
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(!FileManager.default.fileExists(atPath: home.appending(path: "starts").path))
+    }
+
     @Test func eofInvalidatesSnapshotBeforeReconnect() async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }

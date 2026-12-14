@@ -57,13 +57,19 @@ final class AppModel {
         // Same team as the app (`OHMAI_TEAM_ID`), so builds from source can use their own.
         let team = Bundle.main.object(forInfoDictionaryKey: "OHMAITeamID") as? String ?? ""
         let identifier = (Bundle.main.bundleIdentifier ?? "") + ".observer"
-        guard let requirement = ObserverSignature.requirement(identifier: identifier, team: team),
-              ObserverSignature.isTrusted(binary, requirement: requirement)
-        else {
-            observerLog.error("Bundled session observer failed its signature check; using Swift adapters")
+        guard let requirement = ObserverSignature.requirement(identifier: identifier, team: team) else {
+            observerLog.error("No team for the bundled session observer; using Swift adapters")
             return nil
         }
-        return WatchClient(executable: binary, home: FileManager.default.homeDirectoryForCurrentUser)
+        // Verify before every launch, not just the first: retries and wake restarts
+        // must never run a binary that changed while the app was open.
+        return WatchClient(executable: binary, home: FileManager.default.homeDirectoryForCurrentUser) { url in
+            guard ObserverSignature.isTrusted(url, requirement: requirement) else {
+                observerLog.error("Bundled session observer failed its signature check; using Swift adapters")
+                return false
+            }
+            return true
+        }
         #endif
     }
 

@@ -18,19 +18,32 @@ public final class WatchClient {
     private var watchdog: Task<Void, Never>?
     private var process: Process?
     private var lastFrame: ContinuousClock.Instant = .now
+    /// Checked before every launch, including retries and wake restarts. A refusal stops
+    /// the client for good, so the app falls back to its Swift adapters.
+    private let verify: (@MainActor (URL) -> Bool)?
     public var onSnapshot: (@MainActor (WatchSnapshot?, Int32?) -> Void)?
 
-    public init(executable: URL, home: URL, timeout: Duration = .seconds(15), retry: Duration = .seconds(5)) {
+    public init(
+        executable: URL, home: URL, timeout: Duration = .seconds(15), retry: Duration = .seconds(5),
+        verify: (@MainActor (URL) -> Bool)? = nil
+    ) {
         self.executable = executable
         self.home = home
         self.timeout = timeout
         self.retry = retry
+        self.verify = verify
     }
 
     isolated deinit { stop() }
 
     public func start() {
         guard !exhausted, task == nil else { return }
+        if let verify, !verify(executable) {
+            stop()
+            exhausted = true
+            onSnapshot?(nil, nil)
+            return
+        }
         let child = Process()
         child.executableURL = executable
         child.arguments = ["watch", "--json"]
