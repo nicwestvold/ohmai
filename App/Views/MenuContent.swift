@@ -12,7 +12,7 @@ struct MenuContent: View {
                 .padding(.top, 14)
                 .padding(.bottom, 12)
 
-            if !model.registry.rows.isEmpty {
+            if !model.registry.rowsByKey.isEmpty {
                 running
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
@@ -71,9 +71,9 @@ struct MenuContent: View {
 
     /// What your agents are doing, in words.
     private var title: String {
-        let rows = model.registry.rows
-        let waiting = rows.filter(\.needsUser).count
-        let busy = rows.filter { $0.isCurrent && $0.observed == .working }.count
+        let rows = model.registry.rowsByKey.values
+        let waiting = rows.count(where: \.needsUser)
+        let busy = rows.count { $0.isCurrent && $0.observed == .working }
         switch (busy, waiting) {
         case (0, 0): return "All quiet"
         case (_, 0): return busy == 1 ? "1 agent working" : "\(busy) agents working"
@@ -86,7 +86,7 @@ struct MenuContent: View {
     /// Settings → Advanced.
     private var subtitle: String {
         let agents = Agent.allCases.filter { agent in
-            model.registry.rows.contains { $0.key.agent == agent && !$0.hasEnded }
+            model.registry.rowsByKey.values.contains { $0.key.agent == agent && !$0.hasEnded }
         }
         return agents.isEmpty ? "No agents running" : agents.map(\.displayName).joined(separator: " · ")
     }

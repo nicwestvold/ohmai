@@ -197,6 +197,28 @@ struct RegistryProjectionTests {
         #expect(registry.rows.first?.needsUser == true)
     }
 
+    @Test func oversizedSnapshotKeepsWaitsAndStableRowsAcrossProviderOrder() {
+        let claude = (0..<SessionRegistry.maxRows).map {
+            row("claude-\($0)", state: $0 == 0 ? "waiting" : "idle", pid: Int32($0 + 1))
+        }
+        let pi = (0..<SessionRegistry.maxRows).map {
+            row("pi-\($0)", state: $0 == 0 ? "working" : "idle", pid: Int32($0 + 1000))
+        }
+        var input = WatchSnapshot(version: 1, mode: "live", reports: [
+            .init(provider: "claude", coverage: "complete", sessions: claude),
+            .init(provider: "pi", coverage: "complete", sessions: pi),
+        ])
+        var registry = SessionRegistry()
+        project(input, into: &registry)
+        let retained = Set(registry.rowsByKey.keys)
+        #expect(retained.count == SessionRegistry.maxRows)
+        #expect(registry.rows.prefix(2).map(\.observed) == [.waiting, .working])
+        input.reports.reverse()
+        project(input, into: &registry, at: now.addingTimeInterval(1))
+        #expect(Set(registry.rowsByKey.keys) == retained)
+        #expect(registry.nextDeadline == nil)
+    }
+
     @Test func aSwiftAdapterOwnsItsProvidersRows() {
         var registry = SessionRegistry()
         project(snapshot([row()]), into: &registry)

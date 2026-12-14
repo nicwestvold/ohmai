@@ -81,6 +81,14 @@ extension WatchSnapshot {
     public func apply(
         to registry: inout SessionRegistry, swiftProviders: Set<Agent> = [], now: Date, quietLimit: TimeInterval
     ) {
+        registry.withBatch {
+            projectRows(into: &$0, swiftProviders: swiftProviders, now: now, quietLimit: quietLimit)
+        }
+    }
+
+    private func projectRows(
+        into registry: inout SessionRegistry, swiftProviders: Set<Agent>, now: Date, quietLimit: TimeInterval
+    ) {
         for report in reports {
             guard let agent = Agent(rawValue: report.provider) else { continue }
             guard report.coverage == "complete" else {

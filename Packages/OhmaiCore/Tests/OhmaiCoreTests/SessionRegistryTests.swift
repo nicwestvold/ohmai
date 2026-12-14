@@ -221,6 +221,31 @@ struct SessionRegistryTests {
         #expect(registry.rowsByKey.count == SessionRegistry.maxRows)
     }
 
+    @Test func adapterBatchMakesRoomForArrivalsBeforeEvictingLiveRows() {
+        var registry = SessionRegistry()
+        let waiting = (0..<SessionRegistry.maxRows).map {
+            ActivityEvent(session: key("w\($0)"), activity: .waiting, at: t0)
+        }
+        registry.apply(waiting, now: t0)
+        let now = t0.plus(minutes: 1)
+        // Scans deliver new activity before departures. Evicting on insertion would
+        // discard this idle row even though a slot opens later in the same batch.
+        registry.apply([
+            ActivityEvent(session: key("new"), activity: .idle, at: now),
+            ActivityEvent(session: waiting[0].session, activity: .gone, at: now, reason: .exited),
+        ], now: now)
+        #expect(registry.rowsByKey.count == SessionRegistry.maxRows)
+        #expect(registry.rowsByKey[key("new")]?.observed == .idle)
+        #expect(registry.rowsByKey[waiting[0].session] == nil)
+        #expect(registry.nextDeadline == nil)
+
+        registry.apply(waiting.dropFirst().map {
+            ActivityEvent(session: $0.session, activity: .gone, at: now, reason: .exited)
+        }, now: now)
+        #expect(registry.rows.count(where: \.hasEnded) == SessionRegistry.maxEnded)
+        #expect(registry.nextDeadline == now.addingTimeInterval(SessionRegistry.retention))
+    }
+
     @Test func goneWithoutReasonIsDroppedFromEvents() {
         let event = ActivityEvent(session: key(), activity: .busy, at: t0, reason: .exited)
         #expect(event.reason == nil)

@@ -89,6 +89,7 @@ public struct SessionRegistry: Sendable, Equatable {
     public static let maxRows = 512
 
     public private(set) var rowsByKey: [SessionKey: SessionRow] = [:]
+    private var batching = false
 
     public init() {}
 
@@ -102,7 +103,17 @@ public struct SessionRegistry: Sendable, Equatable {
 
     /// The earliest time a row will be dropped, for scheduling a refresh.
     public var nextDeadline: Date? {
-        rowsByKey.values.compactMap(\.heldUntil).min()
+        rowsByKey.values.lazy.compactMap(\.heldUntil).min()
+    }
+
+    /// Reconcile all providers before evicting rows. A full snapshot can replace
+    /// hundreds of sessions in one update on the main actor.
+    package mutating func withBatch(_ update: (inout Self) -> Void) {
+        let wasBatching = batching
+        batching = true
+        update(&self)
+        batching = wasBatching
+        enforceBounds()
     }
 
     /// Records a reading. Timestamps in the future are clamped to `now`. A reading older than
@@ -140,6 +151,13 @@ public struct SessionRegistry: Sendable, Equatable {
         if let project = observation.project { row.project = project }
         row.heldUntil = observation.until
         rowsByKey[key] = row
+    }
+
+    /// An adapter scan can deliver active and departing sessions together.
+    public mutating func apply(_ events: [ActivityEvent], now: Date) {
+        withBatch { registry in
+            for event in events { registry.apply(event, now: now) }
+        }
     }
 
     /// Applies an adapter event (the Swift fallback path).
@@ -203,6 +221,7 @@ public struct SessionRegistry: Sendable, Equatable {
 
     /// Removes rows past their hold.
     public mutating func prune(now: Date) {
+        guard let deadline = nextDeadline, deadline <= now else { return }
         rowsByKey = rowsByKey.filter { _, row in row.heldUntil.map { now < $0 } ?? true }
     }
 
@@ -220,19 +239,32 @@ public struct SessionRegistry: Sendable, Equatable {
         rowsByKey[key] = row
     }
 
-    /// Keeps ended rows and the whole registry bounded, dropping the oldest held rows first.
+    /// Evict held rows first. For live rows keep higher menu priorities, breaking
+    /// ties deterministically so repeated snapshots keep the same sessions.
     private mutating func enforceBounds() {
+        guard !batching, rowsByKey.count > Self.maxEnded else { return }
         let ended = rowsByKey.values.filter(Self.isEnded)
         if ended.count > Self.maxEnded {
-            for row in ended.sorted(by: { $0.conditionSince < $1.conditionSince }).prefix(ended.count - Self.maxEnded) {
+            let oldest = ended.sorted {
+                if $0.conditionSince != $1.conditionSince { return $0.conditionSince < $1.conditionSince }
+                return Self.keyPrecedes($0.key, $1.key)
+            }
+            for row in oldest.prefix(ended.count - Self.maxEnded) {
                 rowsByKey[row.key] = nil
             }
         }
         guard rowsByKey.count > Self.maxRows else { return }
         let victims = rowsByKey.values.sorted {
-            ($0.heldUntil == nil ? 1 : 0, $0.lastObservedAt) < ($1.heldUntil == nil ? 1 : 0, $1.lastObservedAt)
+            if ($0.heldUntil == nil) != ($1.heldUntil == nil) { return $0.heldUntil != nil }
+            if Self.rank($0) != Self.rank($1) { return Self.rank($0) > Self.rank($1) }
+            if $0.lastObservedAt != $1.lastObservedAt { return $0.lastObservedAt < $1.lastObservedAt }
+            return Self.keyPrecedes($0.key, $1.key)
         }
         for row in victims.prefix(rowsByKey.count - Self.maxRows) { rowsByKey[row.key] = nil }
+    }
+
+    private static func keyPrecedes(_ lhs: SessionKey, _ rhs: SessionKey) -> Bool {
+        (lhs.sessionId, lhs.pid, lhs.agent.rawValue) < (rhs.sessionId, rhs.pid, rhs.agent.rawValue)
     }
 
     private static func isEnded(_ row: SessionRow) -> Bool { row.hasEnded }

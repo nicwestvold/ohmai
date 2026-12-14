@@ -241,7 +241,7 @@ final class AppModel {
         // Shades only once the helper has actually engaged, not merely when the policy wants it.
         if lidSession.isEngaged { return .shades }
         // A wait past the waiting cap no longer holds a lease, but it still needs you.
-        if registry.rows.contains(where: \.needsUser) { return .waiting }
+        if registry.rowsByKey.values.contains(where: \.needsUser) { return .waiting }
         let leases = leaseBook.leases
         if leases.contains(where: { !$0.isBusy }) { return .waiting }
         if !leases.isEmpty { return .working }
@@ -251,7 +251,7 @@ final class AppModel {
     var headerFace: HeaderFace {
         if lidSession.isEngaged { return .shades }
         let leases = leaseBook.leases
-        guard !leases.isEmpty else { return registry.rows.contains(where: \.needsUser) ? .oh : .asleep }
+        guard !leases.isEmpty else { return registry.rowsByKey.values.contains(where: \.needsUser) ? .oh : .asleep }
         if case .allowSleep(let reason) = decision, reason.overridesAgents { return .drowsy }
         if leases.contains(where: { !$0.isBusy }) { return .oh }
         return .focused
@@ -294,10 +294,8 @@ final class AppModel {
     /// Entry point for adapters. One reevaluation per batch.
     func handle(_ events: [ActivityEvent]) {
         let now = Date.now
-        for event in events {
-            leaseBook.apply(event, now: now)
-            registry.apply(event, now: now)
-        }
+        for event in events { leaseBook.apply(event, now: now) }
+        registry.apply(events, now: now)
         if !updatingAdapters { reevaluate() }
         #if DEBUG
         if ObserverBenchmark.mode != nil { ObserverBenchmark.emit("swift", leaseBook, registry: registry) }

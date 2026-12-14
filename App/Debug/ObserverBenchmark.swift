@@ -55,7 +55,7 @@ enum ObserverBenchmark: String {
         var values: [String: Any] = ["source": source]
         if let registry {
             // What the menu lists: [needs you, working, quiet, done, unconfirmed, ended].
-            let rows = registry.rows
+            let rows = registry.rowsByKey.values
             values["registry"] = [
                 rows.count(where: \.needsUser),
                 rows.count(where: { $0.isCurrent && $0.observed == .working }),
