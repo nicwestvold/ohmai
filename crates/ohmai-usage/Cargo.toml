@@ -11,7 +11,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 humantime = "2"
 rusqlite = { version = "0.41", default-features = false, features = ["cache"] }
 walkdir = "2"
-sha2 = "0.10"
+sha2 = "0.11"
 memchr = "2"
 notify = "8"
 
