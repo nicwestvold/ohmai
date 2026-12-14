@@ -54,7 +54,7 @@ This launches the same Debug menu bar app three times, sequentially. Each trial 
 
 - `swift` starts the Swift adapters alone.
 - `both` runs Swift and the bundled CLI in parallel. Swift drives the menu.
-- `rust` uses the release observation path, including per-provider fallback. It also tests long waits, transcript activity, incomplete reports and recovery from a suspended child.
+- `rust` uses the release observation path, including per-provider fallback. It also tests long waits, transcript activity, incomplete reports and recovery from a suspended child. A separate temporary Debug copy runs with an observer that immediately exits. The harness checks that Swift's confirmed rows and leases survive the last failed launch.
 
 The harness verifies Claude and Pi state transitions, the menu's rows (a wait past the cap stays listed, an exit shows as ended, observer loss marks rows unconfirmed), two processes sharing a session and project, an old start timestamp simulating PID reuse, quiet status, clean exit, crash, Codex completion and interruption, truncation and same-size replacement. It invokes the wake handler directly, terminates the observer, and requires a fresh child and restored state. It fails on missed transitions and status process exits taking over one second. The benchmark uses aggregate counts, with exact identity checks covered in the Swift suite.
 

@@ -134,22 +134,19 @@ final class AppModel {
             observer.onSnapshot = { [weak self] snapshot, pid in
                 guard let self else { return }
                 self.snapshot = snapshot
-                if self.observer?.exhausted == true {
-                    // Stop retrying for this app launch, including after sleep.
-                    self.observer = nil
-                    if !disconnected {
-                        adapters.removeAll()
-                        leaseBook = LeaseBook()
-                    }
-                    // The Swift adapters confirm what they still see.
-                    registry.unconfirm(agents: Set(Agent.allCases), now: .now)
-                    refreshSessions()
-                } else if snapshot == nil && !disconnected {
-                    // Never keep a lease from a dead child. If the retry also
-                    // fails, use fresh Swift scans until the next ready frame.
+                let lostStream = snapshot == nil && !disconnected
+                if lostStream {
+                    // Invalidate once. Later failed launches must preserve anything
+                    // the Swift adapters have already confirmed in the meantime.
                     adapters.removeAll()
                     leaseBook = LeaseBook()
                     registry.unconfirm(agents: Set(Agent.allCases), now: .now)
+                }
+                if self.observer?.exhausted == true {
+                    // Stop retrying for this app launch, including after sleep.
+                    self.observer = nil
+                }
+                if lostStream && self.observer != nil {
                     reevaluate()
                 } else {
                     refreshSessions()

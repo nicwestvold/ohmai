@@ -79,13 +79,18 @@ class Trial:
         self.failures = []
         self.lost = 0
 
-    def read(self, timeout):
+    def read_event(self, timeout):
         if not select.select([self.app.stdout], [], [], max(0, timeout))[0]:
             return None
         line = self.app.stdout.readline()
         if not line:
             raise RuntimeError(f"Debug app exited early ({self.app.poll()})")
-        event = json.loads(line)
+        return json.loads(line)
+
+    def read(self, timeout):
+        event = self.read_event(timeout)
+        if event is None:
+            return None
         source = event["source"]
         if "registry" in event:
             self.registry["rust" if source in ("fallback", "lost") else source] = event["registry"]
@@ -149,10 +154,44 @@ class Trial:
                 self.failures.append(f"{source}/menu: {name}")
         print("menu:", name, {s: self.registry[s] for s in sources}, flush=True)
 
-    def launch(self):
+    def prepare_home(self):
         for directory in [self.claude, self.pi, self.codex, self.root / ".claude/projects",
                           self.root / ".pi/agent/sessions", self.root / "empty"]:
             directory.mkdir(parents=True)
+
+    def check_failed_launches(self):
+        """No child ever reaches ready. The second failure starts Swift, the third exhausts retries."""
+        self.prepare_home()
+        bundle = self.root / "ohmai.app"
+        shutil.copytree(APP.parents[1], bundle, symlinks=True)
+        binaries = bundle / "Contents/MacOS"
+        observer = binaries / "ohmai-observer"
+        observer.unlink()
+        observer.symlink_to("/usr/bin/false")
+        for state in ["idle", "waiting"]:
+            self.agents.append(subprocess.Popen(["/bin/sleep", "60"], env=self.env))
+            status(self.claude, self.agents[-1].pid, state)
+        self.app = subprocess.Popen([binaries / "ohmai"], cwd=self.root, env=self.env,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+        deadline = time.monotonic() + 30
+        losses = 0
+        while event := self.read_event(deadline - time.monotonic()):
+            source = event["source"]
+            if source == "lost":
+                losses += 1
+                if losses == 1:
+                    continue
+            elif source != "fallback":
+                continue
+            if event["registry"] != [1, 0, 0, 1, 0, 0] or event["claude"] != [0, 1]:
+                raise RuntimeError(f"Failed launch discarded Swift observations: {event}")
+            if source == "fallback" and losses == 2:
+                print("Swift observations survived consecutive launch failures", flush=True)
+                return
+        raise TimeoutError("Expected two retries and permanent Swift fallback")
+
+    def launch(self):
+        self.prepare_home()
         self.rollout = self.codex / "rollout-test.jsonl"
         self.rollout.write_text(record("session_meta"))
         writer = self.root / "codex"
@@ -205,6 +244,10 @@ class Trial:
         busy = [1, 0, 0, 0, 0, 0]
         waiting = [0, 1, 0, 0, 0, 0]
         self.step("Claude starts", lambda: status(self.claude, self.a.pid, "busy"), busy)
+        if self.mode == "swift":
+            file = self.claude / f"{self.a.pid}.json"
+            self.step("malformed status", lambda: file.write_text("{"), empty)
+            self.expect_rows("live process with unreadable status", lambda rows, s: rows[4:] == [1, 0])
         self.step("approval", lambda: status(self.claude, self.a.pid, "waiting"), waiting)
         self.step("resume", lambda: status(self.claude, self.a.pid, "busy"), busy)
         self.step("two processes one conversation", lambda: status(self.claude, self.b.pid, "busy"),
@@ -352,6 +395,13 @@ if __name__ == "__main__":
             trial = Trial(Path(tmp).resolve(), mode)
             try:
                 results.append(trial.run(args.idle))
+            finally:
+                trial.close()
+    if "rust" in args.modes:
+        with tempfile.TemporaryDirectory(prefix="ohmai-bench-") as tmp:
+            trial = Trial(Path(tmp).resolve(), "rust")
+            try:
+                trial.check_failed_launches()
             finally:
                 trial.close()
     if any(row["failures"] for row in results):
