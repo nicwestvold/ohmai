@@ -120,7 +120,7 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 ## Activity and leases
 
 - Swift keeps source evidence separate from full process rechecks. Only partial or unavailable reports trigger independent Swift observation for that provider. Expired signals release the lease. Three unexpected child failures in two minutes select Swift for the rest of this launch. Missing sessions release immediately. A failed stream clears existing claims before retrying.
-- `busy` and `waiting` grant or renew a lease. `idle` and `gone` release it. A `gone` event can say why (exited, quiet, finished, unrecognized status). Leases ignore the reason. The menu shows “unconfirmed” when a running process's status file exists but can't be read (a removed file is a shutdown: pi deletes its file just before exiting) or a Codex rollout loses its turn history. Codex needs a completion or interruption event to show “done”.
+- `busy` and `waiting` grant or renew a lease. `idle` and `gone` release it. A `gone` event can say why (exited, quiet, finished, unrecognized status). Leases ignore the reason. The menu shows “unconfirmed” when a running process's status file exists but can't be read (a removed file is a shutdown: pi deletes its file just before exiting) or a Codex rollout loses its turn history. Codex needs a completion or interruption event to show “done”. A status record must name the pid its file is named for, or it's ignored, as the Rust observer does. If the status directory can't be listed, every session is released and shown unconfirmed, never exited.
 - **A lease expires** if any of these happen:
   - no signal for N minutes (default 10)
   - the pid is dead

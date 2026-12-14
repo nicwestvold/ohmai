@@ -61,8 +61,20 @@ public final class StatusDirectoryAdapter {
     public func rescan() {
         var records: [StatusRecord] = []
         var unreadable = Set<Int32>()
-        for (pid, data) in readSessionFiles() {
-            if let record = data.flatMap(parse) { records.append(record) } else { unreadable.insert(pid) }
+        if let files = readSessionFiles() {
+            for (pid, data) in files {
+                // A record must name the process its file is named for. Otherwise it could
+                // claim an unrelated live process (the Rust observer rejects it the same way).
+                if let record = data.flatMap(parse), record.pid == pid {
+                    records.append(record)
+                } else {
+                    unreadable.insert(pid)
+                }
+            }
+        } else {
+            // The directory couldn't be listed: nothing here proves a session ended.
+            // Release every claim, but only a dead process counts as an exit.
+            unreadable = Set(live.keys.map(\.pid))
         }
         let result = scanner.scan(
             records: records, unreadable: unreadable, previous: live, now: .now, quietLimit: quietLimit)
@@ -83,9 +95,18 @@ public final class StatusDirectoryAdapter {
     }
 
     /// Every `<pid>.json`, with nil contents when the file exists but can't be read.
-    private func readSessionFiles() -> [(pid: Int32, data: Data?)] {
-        let urls = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])) ?? []
+    /// Nil when the directory itself can't be listed. A directory that doesn't exist yet
+    /// (the agent never ran) is empty.
+    private func readSessionFiles() -> [(pid: Int32, data: Data?)]? {
+        let urls: [URL]
+        do {
+            urls = try FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            urls = []
+        } catch {
+            return nil
+        }
         return urls.compactMap { url in
             // Only `<pid>.json`. Skips anything else (Claude's `.key` files are never read).
             guard url.pathExtension == "json", let pid = Int32(url.deletingPathExtension().lastPathComponent)
