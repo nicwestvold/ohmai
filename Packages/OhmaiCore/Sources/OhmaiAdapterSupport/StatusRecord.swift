@@ -44,6 +44,18 @@ public struct StatusRecord: Sendable, Equatable {
     public var key: SessionKey { SessionKey(agent: agent, sessionId: sessionId, pid: pid) }
 }
 
+extension StatusRecord {
+    /// A pid from a JSON status file: a positive whole number that fits in `pid_t`.
+    /// Fractions, booleans, strings and out-of-range values are rejected, never rounded,
+    /// so a malformed record can't name another process.
+    public static func pid(fromJSON value: Any?) -> Int32? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let pid = Int32(exactly: number.doubleValue), pid > 0
+        else { return nil }
+        return pid
+    }
+}
+
 /// When a session last wrote anything beyond its status flag. Faked in tests.
 public protocol TranscriptActivity: Sendable {
     /// The newest write to the session's transcript(s), or nil if none found.

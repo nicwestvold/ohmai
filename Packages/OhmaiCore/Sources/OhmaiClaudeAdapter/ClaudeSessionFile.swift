@@ -33,8 +33,7 @@ public struct ClaudeSessionFile: Sendable, Equatable {
         guard data.count <= maxSize,
               let object = try? JSONSerialization.jsonObject(with: data),
               let json = object as? [String: Any],
-              let pidNumber = json["pid"] as? NSNumber,
-              let pid = Int32(exactly: pidNumber.int64Value), pid > 0,
+              let pid = StatusRecord.pid(fromJSON: json["pid"]),
               let sessionId = json["sessionId"] as? String, !sessionId.isEmpty
         else { return nil }
 

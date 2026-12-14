@@ -27,8 +27,7 @@ public enum PiStatusFile {
     public static func parse(_ data: Data) -> StatusRecord? {
         guard data.count <= 64 * 1024,
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let pidNumber = json["pid"] as? NSNumber,
-              let pid = Int32(exactly: pidNumber.int64Value), pid > 0
+              let pid = StatusRecord.pid(fromJSON: json["pid"])
         else { return nil }
 
         let raw = json["status"] as? String

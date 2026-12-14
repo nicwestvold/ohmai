@@ -72,6 +72,19 @@ struct ClaudeSessionFileTests {
         #expect(file.processStart == fixtureProcessStart)
     }
 
+    @Test func aPidMustBeAPositiveWholeNumber() throws {
+        let invalid: [Any] = [4242.5, true, "4242", -1, 0, 4_294_967_296.0, 1e300]
+        for pid in invalid {
+            let data = try edited("busy") { $0["pid"] = pid }
+            #expect(ClaudeSessionFile.parse(data) == nil, "pid \(pid)")
+        }
+    }
+
+    @Test func aWholePidWrittenAsADecimalIsAccepted() throws {
+        let data = try edited("busy") { $0["pid"] = 4242.0 }
+        #expect(ClaudeSessionFile.parse(data)?.pid == 4242)
+    }
+
     @Test func unknownStatusIsUnknown() throws {
         let data = try edited("busy") { $0["status"] = "thinking-hard" }
         #expect(ClaudeSessionFile.parse(data)?.status == .unknown("thinking-hard"))

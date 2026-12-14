@@ -57,6 +57,10 @@ struct PiStatusFileTests {
         #expect(PiStatusFile.parse(Data("{}".utf8)) == nil)
         #expect(PiStatusFile.parse(Data(#"{"pid":0,"status":"busy"}"#.utf8)) == nil)
         #expect(PiStatusFile.parse(Data("nope".utf8)) == nil)
+        for pid in ["4242.5", "true", "\"4242\"", "-1", "4294967296", "1e300"] {
+            #expect(PiStatusFile.parse(Data(#"{"pid":\#(pid),"status":"busy"}"#.utf8)) == nil, "pid \(pid)")
+        }
+        #expect(PiStatusFile.parse(Data(#"{"pid":4242,"status":"busy"}"#.utf8))?.pid == 4242)
     }
 
     @Test func unknownStatusIsUnknown() {
