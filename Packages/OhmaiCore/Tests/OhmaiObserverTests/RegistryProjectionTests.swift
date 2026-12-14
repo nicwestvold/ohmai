@@ -121,6 +121,35 @@ struct RegistryProjectionTests {
         #expect(registry.rows.isEmpty)
     }
 
+    @Test(arguments: ["completed", "interrupted"], [nil, 20_000_000] as [Int64?])
+    func codexExpiryDoesNotSlideOnReplay(_ turn: String, _ evidence: Int64?) {
+        var registry = SessionRegistry()
+        project(snapshot([row(state: "unknown", turn: "open")], .codex), into: &registry)
+        let done = snapshot([row(state: "unknown", turn: turn, pid: nil, evidence: evidence)], .codex)
+        let deadline = now.addingTimeInterval(quiet)
+        for time in [now, deadline.addingTimeInterval(-1)] {
+            project(done, into: &registry, at: time)
+            #expect(registry.rows.first?.observed == .idle)
+            #expect(registry.rows.first?.since == now)
+            #expect(registry.nextDeadline == deadline)
+        }
+        project(done, into: &registry, at: deadline)
+        #expect(registry.rows.isEmpty)
+        project(done, into: &registry, at: deadline.addingTimeInterval(1))
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func newTurnGetsItsOwnExpiry() {
+        var registry = SessionRegistry()
+        let open = snapshot([row(state: "unknown", turn: "open")], .codex)
+        let done = snapshot([row(state: "unknown", turn: "completed", evidence: nil)], .codex)
+        for time in [now, now.addingTimeInterval(60)] {
+            project(open, into: &registry, at: time)
+            project(done, into: &registry, at: time)
+            #expect(registry.nextDeadline == time.addingTimeInterval(quiet))
+        }
+    }
+
     @Test(arguments: ["unknown", "new-turn-state"])
     func unreadableCodexTurnReleasesWithoutEndingTheSession(_ turn: String) {
         var registry = SessionRegistry()

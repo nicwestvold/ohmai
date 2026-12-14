@@ -90,10 +90,19 @@ extension WatchSnapshot {
             var present = Set<SessionKey>()
             for row in report.sessions {
                 switch row.reading(for: agent, now: now, quietLimit: quietLimit) {
-                case .observe(let observation, let createsRow):
-                    guard createsRow || registry.rowsByKey[observation.key] != nil else { continue }
+                case .observe(let observation):
                     registry.observe(observation, now: now)
                     present.insert(observation.key)
+                case .finished(let key, let evidence):
+                    guard let previous = registry.rowsByKey[key] else { continue }
+                    // The expiry timer replays the latest snapshot. Missing or skewed
+                    // timestamps must never move the first observed finish forward.
+                    let firstFinish = previous.observed == .idle ? previous.since : now
+                    let finish = min(evidence ?? now, firstFinish)
+                    registry.observe(SessionObservation(
+                        key: key, observed: .idle, at: now, since: finish, evidence: evidence,
+                        project: row.cwd, until: finish.addingTimeInterval(quietLimit)), now: now)
+                    present.insert(key)
                 case .unconfirm(let key):
                     registry.unconfirm(key, now: now)
                     present.insert(key)
@@ -110,7 +119,8 @@ extension WatchSnapshot {
 }
 
 private enum Reading {
-    case observe(SessionObservation, createsRow: Bool)
+    case observe(SessionObservation)
+    case finished(SessionKey, Date?)
     case unconfirm(SessionKey)
 }
 
@@ -123,17 +133,13 @@ private extension WatchSnapshot.Session {
 
         if agent == .codex {
             let key = SessionKey(agent: .codex, sessionId: id, pid: 0)
-            let observe = { (observed: SessionRow.Observed, start: Date?, creates: Bool, until: Date?) in
-                Reading.observe(SessionObservation(
-                    key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd,
-                    until: until), createsRow: creates)
-            }
             switch turn {
             case "open" where liveness == "alive":
-                return stale ? observe(.quiet, evidence, true, nil) : observe(.working, since, true, nil)
+                return .observe(SessionObservation(
+                    key: key, observed: stale ? .quiet : .working, at: now,
+                    since: stale ? evidence : since, evidence: evidence, project: cwd))
             case "completed", "interrupted":
-                // No update may come when it ages out, so the row carries its own deadline.
-                return stale ? nil : observe(.idle, evidence, false, evidence.map { $0.addingTimeInterval(quietLimit) })
+                return .finished(key, evidence)
             default:
                 // The rollout is present, but its writer or turn state is unknown.
                 return .unconfirm(key)
@@ -154,8 +160,7 @@ private extension WatchSnapshot.Session {
         case "idle": observed = .idle
         default: return .unconfirm(key)
         }
-        return .observe(
-            SessionObservation(key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd),
-            createsRow: true)
+        return .observe(SessionObservation(
+            key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd))
     }
 }
