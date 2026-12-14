@@ -9,7 +9,7 @@ ohmai ("oh my ai") is a macOS menu bar app that:
 
 For each agent's hooks and data formats, see [agent-integrations.md](agent-integrations.md).
 
-The [CLI and observation engine proposal](cli.md) covers the planned Rust implementation and how to evaluate it alongside the existing Swift adapters.
+The [CLI and observation engine](cli.md#evaluate-mac-integration) can run alongside the Swift adapters in an opt-in Debug build. Only Swift supplies app state, power leases and usage totals.
 
 ## v1 scope
 

@@ -42,6 +42,8 @@ targets:
       - package: OhmaiCore
         product: OhmaiCore
       - package: OhmaiCore
+        product: OhmaiObserver
+      - package: OhmaiCore
         product: OhmaiPower
       - package: OhmaiCore
         product: OhmaiLidXPC
@@ -65,6 +67,20 @@ targets:
           destination: executables
 
     postBuildScripts:
+      - name: Bundle optional Debug observer
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
+        script: |
+          set -eu
+          dst="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/ohmai-observer"
+          if [ "$CONFIGURATION" = "Debug" ] && [ "${OHMAI_EMBED_OBSERVER:-NO}" = "YES" ]; then
+            /usr/bin/install -m 755 "$SRCROOT/target/release/ohmai" "$dst"
+            if [ "$CODE_SIGNING_ALLOWED" = "YES" ]; then
+              /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --timestamp=none "$dst"
+            fi
+          else
+            rm -f "$dst"
+          fi
       # Debug builds must not carry the lid helper: its launchd record names the release app
       # as owner, and launching a Debug copy made macOS re-evaluate and switch off the
       # installed app's approved helper. Runs before code signing.
@@ -109,6 +125,7 @@ schemes:
     test:
       targets:
         - package: OhmaiCore/OhmaiCoreTests
+        - package: OhmaiCore/OhmaiObserverTests
         - package: OhmaiCore/OhmaiPowerTests
         - package: OhmaiCore/OhmaiLidHelperCoreTests
         - package: OhmaiCore/OhmaiClaudeAdapterTests

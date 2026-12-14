@@ -4,7 +4,7 @@
 
 I often have five or more coding agents going at once, sometimes reviewing the same PR in the same repo. I want to know which session needs me and how to get back to it without cycling through terminals. This should be useful even if I never build a task manager or orchestrator.
 
-The plan is a reusable Rust library with two consumers. A standalone `ohmai` CLI should work without the Mac app. The native Swift app should eventually be able to bundle the observer without requiring a separate installation. The [current Mac app](design.md) still uses Swift adapters.
+The standalone `ohmai` CLI works without the Mac app. An optional Debug build of the [Mac app](design.md) bundles the CLI and compares session evidence with Swift. Swift still owns the UI, leases, power decisions and app usage ledger.
 
 ## Workspace and architecture
 
@@ -39,30 +39,34 @@ crates/
     src/lib.rs                  terminal and JSON rendering
     src/usage.rs                usage arguments and report rendering
     tests/                      executable tests
-App/, Packages/, LidHelper/     existing Swift app, Swift packages and root helper
+App/Debug/CLIComparison.swift   opt-in Debug wiring and aggregate diagnostics
+Packages/OhmaiCore/
+  Sources/OhmaiObserver/        child lifecycle, v1 stream reader and comparison
+  Tests/OhmaiObserverTests/     synthetic comparisons and failure cases
+App/, Packages/, LidHelper/     Swift app, Swift packages and root helper
 Config/, project.yml, scripts/  existing Mac build and release tooling
 ```
 
-Run Cargo from the repo root. The Rust binary goes under `target/`. The app stays in place and has no Rust build dependency. The CLI depends on `ohmai-core` and `ohmai-usage`. The two libraries have no dependency on one another.
+Run Cargo from the repo root. The Rust binary goes under `target/`. Only the optional comparison build requires Rust. The CLI depends on `ohmai-core` and `ohmai-usage`. The two libraries have no dependency on one another.
 
 ```text
 Claude status files ─┐
-                     ├─► provider reports ─► snapshot ─► ohmai ls ─► terminal / JSON
+Pi status files ─────┼─► provider reports ─► snapshot ─► ohmai ls ─► terminal / JSON
 Codex rollouts ──────┘          │
                                └─► live observer   ─► ohmai watch --json
                                                           │
-                                                   Planned Swift child-process client
-                                                     ├─► session display
-                                                     └─► LeaseBook ─► Policy
+                                              Debug comparison ◄─ Swift adapter events
+                                                          │
+                                                   Aggregate counts
 ```
 
 The [model](../crates/ohmai-core/src/model.rs) groups sessions by provider so a failed scan remains visible even when another succeeds. Provider plus session ID identifies a conversation. A process is a separate observation and a PID alone cannot establish identity. Keep the time of the scan distinct from the last source evidence and the start of the reported activity. A new scan of an old rollout cannot establish fresh progress.
 
-The CLI owns the public wire format. The future Mac client should launch a bundled executable by absolute path, without relying on a user's shell or a global install. Treat the observer as an unprivileged child separate from the lid helper. A disconnect invalidates the stream and ends lease renewals. Reconnect by replacing stale state with a fresh snapshot.
+The CLI owns the public wire format. The Debug client launches the bundled executable by absolute path as an unprivileged child. It has no connection to the lid helper. A disconnect invalidates the comparison. Only a fresh snapshot and readiness can restore it.
 
 ## Usage collection
 
-The CLI starts one usage worker after flushing the initial live session output, including JSON readiness. It uses background QoS on macOS and a separate filesystem subscription. The session observer never waits for usage, acquires a ledger lock or queues usage work. Usage errors go to stderr and leave the watch protocol unchanged. Dropping the collector requests cancellation without waiting for disk I/O. No additional service runs after the CLI exits.
+Standalone live watch starts one usage worker after flushing the initial live session output, including JSON readiness. It uses background QoS on macOS and a separate filesystem subscription. The session observer never waits for usage, acquires a ledger lock or queues usage work. Usage errors go to stderr and leave the watch protocol unchanged. Dropping the collector requests cancellation without waiting for disk I/O. No additional service runs after the CLI exits.
 
 The worker coalesces changes for 300 ms, with room for 64 pending paths. It checks roots about every five seconds and reconciles the archive every five minutes, or after 30 seconds if notifications fail or overflow. An explicit [usage report](cli-start.md#usage-and-estimated-cost) runs the same incremental import synchronously. The app continues to maintain its own ledger.
 
@@ -82,9 +86,16 @@ Use [agent integration notes](agent-integrations.md) and [sanitized Swift fixtur
 
 ## Evaluate Mac integration
 
-1. Use the existing `ohmai watch --json` stream. Validate readiness, sequence numbers, coverage, disconnect and heartbeat timeout before relying on observations.
-2. Compare Rust and Swift against the same sanitized scenarios. Document intentional differences, especially a quiet session versus an exited process, and a completed turn versus an interruption. Cover pi before replacing the shipping adapters.
-3. In a debug build, try a bundled child process for live observation. Test startup, disconnect, restart, and sleep/wake with fake power controls. Lost observations must never extend a power lease. Rebuild state from a fresh snapshot after reconnecting.
-4. Measure accuracy, latency, idle wakeups, and memory use against the current app. Check packaging and signing before switching the default. Keep the Swift UI, power policy, lid helper, and usage ledger intact during the experiment.
+The [optional comparison build](building.md#compare-the-swift-adapters-and-rust-observer) runs `watch --json` with `OHMAI_WATCH_USAGE=0` and the same home as Swift. This prevents a second importer, app-ledger seeding and CLI ledger writes. There is no extra service. Quitting the app stops the child. Wake triggers a fresh child after the Swift rescan.
+
+The client decodes only provider, coverage and session identity and state. It accepts a v1 live snapshot at sequence zero followed by readiness. Updates replace all prior observations. Heartbeats only establish responsiveness. A gap, malformed frame, EOF, 15 seconds of silence, a line over 8 MiB or overflow of the four-frame queue invalidates the stream. Retry starts after five seconds. No child output goes directly to logs or the lease book.
+
+Diagnostics compare Swift adapter events before lease expiry against the latest snapshot after a 500 ms settling period. Changes on the two sides can arrive at different times. A transient difference can resolve in the next comparison. Incomplete provider coverage skips the provider. Logs contain provider names and aggregate counts only.
+
+- Claude and Pi match by agent, conversation and PID. Known activity contributes to `matched` or `different`. Inconclusive evidence counts as `unknown`. Swift can drop a quiet busy session while the CLI still sees the process.
+- Codex matches by conversation because one writer can hold multiple rollouts. `openTurns` counts open turns independently of activity. A closed or interrupted turn still claimed by Swift counts as `different`. An open turn alone never means the process is working.
+- `swiftOnly` and `cliOnly` count unmatched Swift states and unmatched comparable CLI rows respectively. Closed Codex history without a Swift claim is expected.
+
+Before switching any defaults, measure combined overhead and check disagreements across quiet periods, interrupted turns, process exits and sleep/wake. Keep policy and lease expiry in Swift. Reconcile usage independently before considering a single shared importer.
 
 Defer a shared daemon, native Rust bindings and persistent session history until a specific need justifies them.

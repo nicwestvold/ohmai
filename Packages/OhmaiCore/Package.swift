@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [
         .library(name: "OhmaiCore", targets: ["OhmaiCore"]),
+        .library(name: "OhmaiObserver", targets: ["OhmaiObserver"]),
         .library(name: "OhmaiPower", targets: ["OhmaiPower"]),
         .library(name: "OhmaiLidXPC", targets: ["OhmaiLidXPC"]),
         .library(name: "OhmaiLidHelperCore", targets: ["OhmaiLidHelperCore"]),
@@ -20,6 +21,12 @@ let package = Package(
     targets: [
         // Domain types, leases and the pure `Policy`. Foundation only: no I/O.
         .target(name: "OhmaiCore"),
+        // Experimental CLI client. No access to power assertions or the usage ledger.
+        .target(name: "OhmaiObserver", dependencies: ["OhmaiCore"]),
+        .testTarget(
+            name: "OhmaiObserverTests",
+            dependencies: ["OhmaiObserver", "OhmaiAdapterSupport", "OhmaiClaudeAdapter", "OhmaiCodexAdapter", "OhmaiPiAdapter"]
+        ),
         // The XPC contract shared by the app and the lid helper. Foundation only.
         .target(name: "OhmaiLidXPC"),
         // Reads the power source and thermal state. Shared by the app and the root helper.

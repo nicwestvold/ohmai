@@ -8,6 +8,9 @@ import OhmaiPiAdapter
 import OhmaiLidXPC
 import OhmaiCore
 import OhmaiPower
+#if DEBUG
+import OhmaiObserver
+#endif
 
 /// What the 16px menu bar icon shows.
 enum MenuBarIconState: Equatable {
@@ -32,6 +35,9 @@ final class AppModel {
     private(set) var decision: Decision = .allowSleep(.noLeases)
     private(set) var assertionError: AssertionError?
 
+    #if DEBUG
+    @ObservationIgnored private let comparison = CLIComparison.make()
+    #endif
     @ObservationIgnored private let assertions: AssertionManager
     @ObservationIgnored private let claude: StatusDirectoryAdapter
     @ObservationIgnored private let codex: CodexRolloutAdapter
@@ -76,6 +82,9 @@ final class AppModel {
                 self?.assertions.releaseAll()
                 // Best effort: the helper's own 90s lease releases it if this doesn't land.
                 self?.lidSession.apply(.allowSleep(.keepAwakeOff), batteryFloorPercent: 100)
+                #if DEBUG
+                self?.comparison?.stop()
+                #endif
             }
         }
         // After sleep, re-check at once rather than trusting a timer scheduled before it.
@@ -87,6 +96,9 @@ final class AppModel {
                 self?.codex.rescan()
                 self?.pi.rescan()
                 self?.reevaluate()
+                #if DEBUG
+                self?.comparison?.restart()
+                #endif
             }
         }
         claude.onEvents = { [weak self] in self?.handle($0) }
@@ -103,6 +115,7 @@ final class AppModel {
         restoreLidHelperIfNeeded()
         reevaluate()
         #if DEBUG
+        comparison?.start()
         Snapshots.runIfRequested(model: self)
         Snapshots.memoryProbeIfRequested(model: self)
         #endif
@@ -168,6 +181,9 @@ final class AppModel {
         let now = Date.now
         for event in events { leaseBook.apply(event, now: now) }
         reevaluate()
+        #if DEBUG
+        comparison?.observe(events)
+        #endif
     }
 
     func reevaluate() {
