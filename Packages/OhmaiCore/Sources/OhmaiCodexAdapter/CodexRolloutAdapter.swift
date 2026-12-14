@@ -17,6 +17,7 @@ public final class CodexRolloutAdapter {
     public var quietLimit: TimeInterval = Prefs.default.busyQuietLimit
 
     private struct FileState {
+        var fileNumber: UInt64?
         var offset: UInt64 = 0
         var tracked = CodexActivityRule.Tracked(rollout: CodexRollout(), modified: nil)
     }
@@ -92,11 +93,16 @@ public final class CodexRolloutAdapter {
             files[path] = nil  // deleted
             return
         }
-        state.tracked.modified = attributes[.modificationDate] as? Date
-        if size < state.offset {
-            state = FileState()  // truncated or replaced: start over
-            state.tracked.modified = attributes[.modificationDate] as? Date
+        // A replacement can have exactly the same length as the prior rollout.
+        // Its cursor and any open turns belong to the old file.
+        let fileNumber = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
+        let modified = attributes[.modificationDate] as? Date
+        if fileNumber != state.fileNumber || size < state.offset
+            || (size == state.offset && modified != state.tracked.modified) {
+            state = FileState()
         }
+        state.fileNumber = fileNumber
+        state.tracked.modified = modified
         if size > state.offset, let handle = try? FileHandle(forReadingFrom: url) {
             defer { try? handle.close() }
             try? handle.seek(toOffset: state.offset)

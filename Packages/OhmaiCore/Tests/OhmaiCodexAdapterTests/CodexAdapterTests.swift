@@ -188,3 +188,25 @@ struct CodexProcessProbeTests {
         #expect(open.contains(LibprocOpenFiles.canonicalPath(url.path)))
     }
 }
+
+@MainActor
+@Test func sameLengthReplacementDropsOldTurnEvenWithPreservedModificationTime() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appending(path: "rollout-synthetic.jsonl")
+    let opened = #"{"timestamp":"2025-01-01T00:00:00Z","ordinal":1,"type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+    try Data(opened.utf8).write(to: file)
+    let modified = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    let probe = CodexProcessProbe(files: FakeOpenFiles(processes: [getpid(): [file.path]]))
+    let adapter = CodexRolloutAdapter(root: root, probe: probe)
+    var changes = [Activity]()
+    adapter.onEvents = { changes.append(contentsOf: $0.map(\.activity)) }
+    adapter.start()
+    try #require(changes == [.busy])
+    let closed = opened.replacingOccurrences(of: "task_started", with: "turn_aborted")
+    try Data(closed.utf8).write(to: file, options: .atomic)
+    try FileManager.default.setAttributes([.modificationDate: try #require(modified)], ofItemAtPath: file.path)
+    adapter.rescan()
+    #expect(changes == [.busy, .gone])
+}

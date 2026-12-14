@@ -217,6 +217,8 @@ The shape matches Claude Code's, and the payload is JSON on stdin.
 
 **Location:** `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<thread-uuid>.jsonl`. Each line is `{timestamp, ordinal, type, payload}`.
 
+The Swift adapter resets its cursor and turn state when the file number changes, the file shrinks or a same-length rewrite changes its modification time. A replacement can otherwise leave an old busy turn active.
+
 **Turn lifecycle** (`event_msg` payloads):
 - `task_started` (with `turn_id` and `turn_attribution.turn_trigger`) means busy.
 - `task_complete` or `turn_aborted` means idle.
