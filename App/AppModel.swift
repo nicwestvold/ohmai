@@ -8,9 +8,7 @@ import OhmaiPiAdapter
 import OhmaiLidXPC
 import OhmaiCore
 import OhmaiPower
-#if DEBUG
 import OhmaiObserver
-#endif
 
 /// What the 16px menu bar icon shows.
 enum MenuBarIconState: Equatable {
@@ -37,16 +35,26 @@ final class AppModel {
 
     #if DEBUG
     @ObservationIgnored private let comparison = CLIComparison.make()
-    private var useSwiftAdapters: Bool { ObserverBenchmark.mode != .rust }
-    #else
-    private var useSwiftAdapters: Bool { true }
     #endif
     @ObservationIgnored private let assertions: AssertionManager
-    @ObservationIgnored private let claude: StatusDirectoryAdapter
-    @ObservationIgnored private let codex: CodexRolloutAdapter
-    @ObservationIgnored private let pi: StatusDirectoryAdapter
-    /// Wakes the app when the earliest lease expires. Nil when there are no leases, so an
-    /// idle ohmai schedules no timers at all.
+    @ObservationIgnored private let observer = AppModel.makeObserver()
+    @ObservationIgnored private var snapshot: WatchSnapshot?
+    @ObservationIgnored private var disconnected = false
+    @ObservationIgnored private var adapters: [Agent: any SessionAdapter] = [:]
+    @ObservationIgnored private var updatingAdapters = false
+
+    private static func makeObserver() -> WatchClient? {
+        #if DEBUG
+        guard ObserverBenchmark.mode == .rust, let config = CLIComparison.configuration() else { return nil }
+        return WatchClient(executable: config.executable, home: config.home)
+        #else
+        let binary = Bundle.main.bundleURL.appending(path: "Contents/MacOS/ohmai-observer")
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { return nil }
+        return WatchClient(executable: binary, home: FileManager.default.homeDirectoryForCurrentUser)
+        #endif
+    }
+
+    /// Only schedule lease checks while there is a lease.
     @ObservationIgnored private var expiryTimer: Task<Void, Never>?
     @ObservationIgnored private var scheduledExpiry: Date?
 
@@ -58,30 +66,27 @@ final class AppModel {
         power: PowerMonitor = PowerMonitor(),
         assertions: AssertionManager = AssertionManager(),
         lidRegistration: LidHelperRegistration = LidHelperRegistration(),
-        lidSession: LidSession? = nil,
-        claude: StatusDirectoryAdapter = AppModel.makeClaudeAdapter(),
-        codex: CodexRolloutAdapter = AppModel.makeCodexAdapter(),
-        pi: StatusDirectoryAdapter = AppModel.makePiAdapter()
+        lidSession: LidSession? = nil
     ) {
         self.prefsStore = prefsStore
         self.power = power
         self.assertions = assertions
         self.lidRegistration = lidRegistration
-        self.claude = claude
-        self.codex = codex
-        self.pi = pi
         // The team ID reaches code only via Info.plist (`OHMAI_TEAM_ID`).
         let teamID = Bundle.main.object(forInfoDictionaryKey: "OHMAITeamID") as? String ?? ""
         self.lidSession = lidSession ?? LidSession(client: XPCLidHelperClient(teamID: teamID))
 
         lidRegistration.onChange = { [weak self] in self?.reevaluate() }
 
-        prefsStore.onChange = { [weak self] in self?.reevaluate() }
+        prefsStore.onChange = { [weak self] in self?.refreshSessions() }
         power.onChange = { [weak self] in self?.reevaluate() }
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.observer?.stop()
+                self?.adapters.removeAll()
+                self?.expiryTimer?.cancel()
                 self?.assertions.releaseAll()
                 // Best effort: the helper's own 90s lease releases it if this doesn't land.
                 self?.lidSession.apply(.allowSleep(.keepAwakeOff), batteryFloorPercent: 100)
@@ -98,16 +103,27 @@ final class AppModel {
                 self?.resumeObservation()
             }
         }
-        claude.onEvents = { [weak self] in self?.handle($0) }
-        codex.onEvents = { [weak self] in self?.handle($0) }
-        pi.onEvents = { [weak self] in self?.handle($0) }
-        claude.quietLimit = prefsStore.prefs.busyQuietLimit
-        codex.quietLimit = prefsStore.prefs.busyQuietLimit
-        pi.quietLimit = prefsStore.prefs.busyQuietLimit
-        if useSwiftAdapters {
-            claude.start()
-            codex.start()
-            pi.start()
+        if let observer {
+            observer.onSnapshot = { [weak self] snapshot, pid in
+                guard let self else { return }
+                self.snapshot = snapshot
+                if snapshot == nil && !disconnected {
+                    // Never keep a lease from a dead child. If the retry also
+                    // fails, use fresh Swift scans until the next ready frame.
+                    adapters.removeAll()
+                    leaseBook = LeaseBook()
+                    reevaluate()
+                } else {
+                    refreshSessions()
+                }
+                disconnected = snapshot == nil
+                #if DEBUG
+                ObserverBenchmark.emit(snapshot == nil ? "lost" : "rust", leaseBook, child: pid)
+                #endif
+            }
+            observer.start()
+        } else {
+            refreshSessions()
         }
         usage.start()
         launchAtLogin.applyDefaultIfNeeded()
@@ -115,15 +131,11 @@ final class AppModel {
         reevaluate()
         #if DEBUG
         if let mode = ObserverBenchmark.mode {
-            guard mode == .swift || comparison != nil else { exit(2) }
-            comparison?.compareSwift = mode != .rust
+            guard mode == .swift || comparison != nil || observer != nil else { exit(2) }
             comparison?.onBenchmarkSnapshot = { [weak self] snapshot, child in
                 guard let self else { return }
-                let preview = snapshot?.preview(now: .now, prefs: self.prefsStore.prefs) ?? LeaseBook()
-                if mode == .rust {
-                    self.leaseBook = preview
-                    self.reevaluate()
-                }
+                var preview = LeaseBook()
+                _ = snapshot?.apply(to: &preview, swiftProviders: [], now: .now, prefs: self.prefsStore.prefs)
                 ObserverBenchmark.emit(snapshot == nil ? "lost" : "rust", preview, child: child)
             }
             ObserverBenchmark.connect(self)
@@ -135,12 +147,13 @@ final class AppModel {
     }
 
     func resumeObservation() {
-        if useSwiftAdapters {
-            claude.rescan()
-            codex.rescan()
-            pi.rescan()
+        if let observer {
+            disconnected = false
+            observer.restart()
+        } else {
+            for adapter in adapters.values { adapter.rescan() }
+            reevaluate()
         }
-        reevaluate()
         #if DEBUG
         comparison?.restart()
         #endif
@@ -203,11 +216,42 @@ final class AppModel {
         return .focused
     }
 
+    private func refreshSessions() {
+        let prefs = prefsStore.prefs
+        let providers: Set<Agent>
+        if let snapshot {
+            providers = snapshot.apply(
+                to: &leaseBook, swiftProviders: Set(adapters.keys), now: .now, prefs: prefs)
+        } else {
+            providers = observer == nil || disconnected ? Set(Agent.allCases) : []
+        }
+        // start and rescan can synchronously deliver events. Apply one decision
+        // after all providers have finished handing off their sessions.
+        updatingAdapters = true
+        adapters = adapters.filter { providers.contains($0.key) }
+        for provider in providers {
+            if let adapter = adapters[provider] {
+                if adapter.quietLimit != prefs.busyQuietLimit {
+                    adapter.quietLimit = prefs.busyQuietLimit
+                    adapter.rescan()
+                }
+                continue
+            }
+            let adapter = Self.makeAdapter(provider)
+            adapters[provider] = adapter
+            adapter.onEvents = { [weak self] in self?.handle($0) }
+            adapter.quietLimit = prefs.busyQuietLimit
+            adapter.start()
+        }
+        updatingAdapters = false
+        reevaluate()
+    }
+
     /// Entry point for adapters. One reevaluation per batch.
     func handle(_ events: [ActivityEvent]) {
         let now = Date.now
         for event in events { leaseBook.apply(event, now: now) }
-        reevaluate()
+        if !updatingAdapters { reevaluate() }
         #if DEBUG
         if ObserverBenchmark.mode != nil { ObserverBenchmark.emit("swift", leaseBook) }
         comparison?.observe(events)
@@ -217,14 +261,6 @@ final class AppModel {
     func reevaluate() {
         let now = Date.now
         let prefs = prefsStore.prefs
-        if useSwiftAdapters && claude.quietLimit != prefs.busyQuietLimit {
-            claude.quietLimit = prefs.busyQuietLimit
-            codex.quietLimit = prefs.busyQuietLimit
-            pi.quietLimit = prefs.busyQuietLimit
-            claude.rescan()
-            codex.rescan()
-            pi.rescan()
-        }
         leaseBook.prune(at: now, prefs: prefs)
         let next = Policy.decide(leases: leaseBook.leases, power: powerState, prefs: prefs, now: now)
         if next != decision { decision = next }
@@ -279,7 +315,7 @@ final class AppModel {
             try? await Task.sleep(for: delay, tolerance: Self.expiryTolerance, clock: .continuous)
             guard !Task.isCancelled, let self else { return }
             self.scheduledExpiry = nil
-            self.reevaluate()
+            self.refreshSessions()
         }
     }
 }

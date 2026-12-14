@@ -7,7 +7,7 @@ import os
 enum CLIComparison {
     private static let log = Logger(subsystem: "com.westvold.ohmai.debug", category: "observer")
 
-    static func make() -> ObserverComparison? {
+    static func configuration() -> (executable: URL, home: URL)? {
         let env = ProcessInfo.processInfo.environment
         guard env["OHMAI_COMPARE_CLI"] == "1" else { return nil }
         let executable = Bundle.main.bundleURL.appending(path: "Contents/MacOS/ohmai-observer")
@@ -32,7 +32,12 @@ enum CLIComparison {
             }
             home = URL(filePath: path)
         }
-        return ObserverComparison(executable: executable, home: home) { reports in
+        return (executable, home)
+    }
+
+    static func make() -> ObserverComparison? {
+        guard ObserverBenchmark.mode != .rust, let config = configuration() else { return nil }
+        return ObserverComparison(executable: config.executable, home: config.home) { reports in
             guard let reports else {
                 log.notice("Observer disconnected. Awaiting a fresh snapshot.")
                 return

@@ -49,6 +49,8 @@ public final class CodexRolloutAdapter {
         self.renewInterval = renewInterval
     }
 
+    isolated deinit { renewTimer?.cancel() }
+
     public func start() {
         exitWatcher = ProcessExitWatcher { [weak self] _ in self?.evaluate() }
         startWatching()

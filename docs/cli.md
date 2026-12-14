@@ -4,7 +4,7 @@
 
 I often have five or more coding agents going at once, sometimes reviewing the same PR in the same repo. I want to know which session needs me and how to get back to it without cycling through terminals. This should be useful even if I never build a task manager or orchestrator.
 
-The standalone `ohmai` CLI works without the Mac app. An optional Debug build of the [Mac app](design.md) bundles the CLI and compares session evidence with Swift. Swift still owns the UI, leases, power decisions and app usage ledger.
+The standalone `ohmai` CLI works without the Mac app. The [Mac app](design.md) release candidate runs a private copy of the same executable for session observation. Swift still owns the UI, leases, power decisions and app usage ledger.
 
 ## Workspace and architecture
 
@@ -86,9 +86,17 @@ Use [agent integration notes](agent-integrations.md) and [sanitized Swift fixtur
 
 ## Evaluate Mac integration
 
-The [optional comparison build](building.md#compare-the-swift-adapters-and-rust-observer) runs `watch --json` with `OHMAI_WATCH_USAGE=0` and the same home as Swift. This prevents a second importer, app-ledger seeding and CLI ledger writes. There is no extra service. Quitting the app stops the child. Wake triggers a fresh child after the Swift rescan.
+The release script embeds a signed, universal `ohmai-observer` in `Contents/MacOS`. The app launches it directly with `watch --json`, the standard home and `OHMAI_WATCH_USAGE=0`. The app keeps its existing Swift importer and ledger. There is no PATH lookup, external CLI installation, socket connection or daemon. A plain Xcode build without the binary uses the Swift adapters.
 
-The client decodes only provider, coverage and session identity and state. It accepts a v1 live snapshot at sequence zero followed by readiness. Updates replace all prior observations. Heartbeats only establish responsiveness. A gap, malformed frame, EOF, 15 seconds of silence, a line over 8 MiB or overflow of the four-frame queue invalidates the stream. Retry starts after five seconds. The ordinary comparison never feeds the lease book. No raw child output is logged.
+`OhmaiObserver.WatchClient` decodes v1 live snapshots off the main actor. A sequence-zero snapshot followed by readiness establishes the initial state. Updates replace the entire state. Metadata includes the working directory for the menu. Heartbeats establish responsiveness only. A sequence gap, malformed frame, EOF, 15 seconds of silence, a line over 8 MiB or overflow of the four-frame queue invalidates the stream. No raw child output is logged.
+
+The app clears leases on disconnect or wake. Wake starts a fresh child immediately. Failed connections retry after five seconds with exponential backoff capped at a minute. A second consecutive failure activates the Swift adapters until a ready snapshot arrives. Quitting stops the child.
+
+For complete reports Swift requires a live process, timestamped evidence and a known activity. Codex needs an open turn with a live writer. Conversation identity survives subsequent appends. Expiry uses the source timestamp. Each provider gets one owner. Partial or unavailable coverage, a long wait or a busy status past the signal timeout hands the provider to its Swift adapter for independent evidence, including transcript modification times. The waiting cap still counts from the original status change. A fresh complete report takes ownership back and releases the fallback watcher.
+
+### Debug diagnostics
+
+The [optional comparison build](building.md#compare-the-swift-adapters-and-rust-observer) can run both engines together. Only Swift adapter events drive leases in comparison mode.
 
 Diagnostics compare Swift adapter events before lease expiry against the latest snapshot after a 500 ms settling period. Changes on the two sides can arrive at different times. A transient difference can resolve in the next comparison. Incomplete provider coverage skips the provider. Logs contain provider names and aggregate counts only.
 
@@ -96,9 +104,7 @@ Diagnostics compare Swift adapter events before lease expiry against the latest 
 - Codex matches by conversation because one writer can hold multiple rollouts. `openTurns` counts open turns independently of activity. A closed or interrupted turn still claimed by Swift counts as `different`. An open turn alone never means the process is working.
 - `swiftOnly` and `cliOnly` count unmatched Swift states and unmatched comparable CLI rows respectively. Closed Codex history without a Swift claim is expected.
 
-The [three-configuration benchmark](building.md#measure-the-three-observation-configurations) additionally exercises a Rust-driven Swift menu against synthetic inputs. Its Debug-only preview accepts complete coverage, a live PID and timestamped evidence. Codex also needs a live rollout writer for an open turn. A disconnect clears the preview. An unchanged timestamp never renews a claim. This is deliberately conservative. Swift can extend a busy session with transcript modification times and can track a long wait from repeated observations. The preview can expire earlier because status evidence alone may be old.
-
-Before switching defaults, check longer waits, quiet but active agents, partial coverage and actual sleep/wake behavior. Keep policy and lease expiry in Swift. Reconcile usage independently before considering a single shared importer.
+The [three-configuration benchmark](building.md#measure-the-three-observation-configurations) also exercises the release session path with a synthetic home and fake power controls. Before public distribution, check sustained resource use and real sleep/wake on a daily-use Mac.
 
 Defer a shared daemon, native Rust bindings and persistent session history until a specific need justifies them.
 
@@ -114,4 +120,4 @@ One sequential run of `python3 scripts/check-observers.py --idle 60 --modes both
 
 All three completed 20 synthetic transitions. Both configurations with a child also recovered after a forced observer exit. The pilot exposed a Swift cursor error after an equal-length Codex replacement and almost five seconds of Rust exit detection lag. After the fixes, the Rust-driven preview cleared a Pi crash in 12 ms and a Claude exit in 9 ms. The Swift adapter re-read the replacement and released the old turn.
 
-These measurements describe this workload. Consecutive writes exercise different coalescing intervals. The first app launch can have colder caches. Startup, memory and wakeups need repeated trials before drawing conclusions about small differences. The test simulated a wake callback, used fake power controls, and did not exercise real sleep or long-term renewal. The side-by-side mode is for diagnosis only. Keep the shipping default unchanged while testing sustained evidence and expiry.
+These measurements describe this workload. Consecutive writes exercise different coalescing intervals. The first app launch can have colder caches. Startup, memory and wakeups need repeated trials before drawing conclusions about small differences. The test simulated a wake callback, used fake power controls, and did not exercise real sleep or long-term renewal. The side-by-side mode is for diagnosis only.

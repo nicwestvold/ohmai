@@ -1,8 +1,7 @@
-#if DEBUG
 import Foundation
 import OhmaiCore
 
-/// The comparison needs identities and state only. Project paths never cross this boundary.
+/// Only session metadata crosses this boundary. The menu displays the project basename.
 public struct WatchSnapshot: Decodable, Sendable {
     let version: Int
     let mode: String
@@ -20,6 +19,7 @@ public struct WatchSnapshot: Decodable, Sendable {
         let activity: String
         let turn: String
         let liveness: String
+        var cwd: String?
         var activity_since_ms: Int64?
         var last_evidence_at_ms: Int64?
     }
@@ -90,10 +90,11 @@ struct WatchStream {
             guard let agent = Agent(rawValue: report.provider) else { continue }
             guard remaining.remove(agent) != nil,
                   report.sessions.count <= 512,
-                  report.sessions.allSatisfy({ !$0.id.isEmpty && $0.id.utf8.count <= 256 })
+                  report.sessions.allSatisfy({
+                      !$0.id.isEmpty && $0.id.utf8.count <= 256 && ($0.cwd?.utf8.count ?? 0) <= 4096
+                  })
             else { throw Failure.invalidStream }
         }
         guard remaining.isEmpty else { throw Failure.invalidStream }
     }
 }
-#endif

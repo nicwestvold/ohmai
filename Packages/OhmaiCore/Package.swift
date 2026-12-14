@@ -21,7 +21,7 @@ let package = Package(
     targets: [
         // Domain types, leases and the pure `Policy`. Foundation only: no I/O.
         .target(name: "OhmaiCore"),
-        // Experimental CLI client. No access to power assertions or the usage ledger.
+        // Session observer client. No access to power assertions or the usage ledger.
         .target(name: "OhmaiObserver", dependencies: ["OhmaiCore"]),
         .testTarget(
             name: "OhmaiObserverTests",

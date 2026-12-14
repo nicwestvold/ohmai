@@ -33,7 +33,7 @@ The [CLI and observation engine](cli.md#evaluate-mac-integration) can run alongs
 - **Privacy:**
   - ohmai reads agent transcripts, which contain your code and prompts. It extracts **only usage numbers and session metadata** (agent, model, project path, timestamps, token counts) and stores nothing else.
   - It makes **no network calls at all** in v1. Updates are manual (below).
-  - Promise this in the README, and keep it true in the code: a single module owns transcript parsing and returns only usage records.
+  - Promise this in the README, and keep it true in the code: Swift usage parsing stays in `OhmaiTranscripts`. Session observation exposes only session metadata.
 - **Pricing:** a per-model price table bundled with the app and updated with releases. Nothing is fetched.
 - **Updates:** no in-app updates, by design. Notarized disk images (`.dmg`) are attached to the repo's GitHub releases and installed by hand. This keeps the privacy promise absolute: **"ohmai makes no network requests."** Details in [updates.md](updates.md).
 - **Testing:**
@@ -106,7 +106,7 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 
 **Parts:**
 - **App:** SwiftUI `MenuBarExtra`, `LSUIElement` (menu bar only, no Dock icon), macOS 26+.
-- **Ingest:** Claude and pi use per-process status files. Codex uses rollout events. The adapters send activity events to `AppModel`, which updates `LeaseBook`. The [Rust CLI](cli.md) is a separate experiment.
+- **Ingest:** Claude and pi use per-process status files. Codex uses rollout events. Build 13 uses a bundled [Rust observer](cli.md#evaluate-mac-integration) for session discovery. Swift maps validated snapshots into `LeaseBook` and owns all policy, assertion and usage decisions. Swift adapters can independently take over individual providers.
 - **Watchers:** FSEvents over the transcript and rollout directories. Imports are incremental: store a byte offset per file and never re-read from the start.
 - **Distribution:** built for personal use first, possibly open-sourced later. It can't use the App Store sandbox, because it reads `~/.claude`, `~/.codex` and `~/.pi`.
   - **Signing:** the user's existing paid Developer ID account. Register app IDs for the app and the lid helper, and sign with Developer ID Application + notarization from day one, so builds behave like release builds (helper approval, Gatekeeper).
@@ -115,7 +115,7 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 
 ## Activity and leases
 
-- Each adapter emits `ActivityEvent(agent, sessionId, pid, activity, at)`.
+- Swift projects each complete live report to activity events using the provider evidence timestamp. Partial or unavailable reports and expired signals trigger independent Swift observation for that provider. Missing sessions release immediately. A failed stream clears existing claims before retrying.
 - `busy` and `waiting` grant or renew a lease. `idle` and `gone` release it.
 - **A lease expires** if any of these happen:
   - no signal for N minutes (default 10)
@@ -272,17 +272,17 @@ ohmai runs all day in the background, so it must cost nothing when idle and stay
 
 | | Budget |
 |---|---|
-| Idle (no leases) | 0% CPU, **no timers**. Wakes only for OS notifications (power source, Low Power Mode, thermal state, system wake) and incoming hook or file events. |
-| Leases held | A single timer, set for the earliest lease expiry (2s tolerance so the OS can coalesce it). No fixed-interval polling. |
+| Idle (no leases) | Target near-zero CPU. Build 13 adds a 15-second stream watchdog and the observer’s five-second health checks and minute reconciliation. No lease timer while idle. Measure both processes together. |
+| Leases held | One lease timer for the earliest expiry with 2s tolerance, in addition to stream health checks. |
 | Agent sessions active | Each adapter may hold **one** renewal timer while its own sessions are busy or waiting, only when the agent gives no heartbeat (Claude: re-read `~/.claude/sessions/` every 30s, 5s tolerance). Process exit is noticed via kqueue (`NOTE_EXIT`), not polling. |
 | Memory | Physical footprint under 30 MB at steady state (step 1 measured 17 MB). |
 | Dropdown | Live-updating views (e.g. "busy 4m") only update while the dropdown is open. Usage totals are cached, not queried on each render. |
 
 **Rules for later steps:**
-- **File watching:** FSEvents with a few seconds of latency to coalesce bursts. Agents append to transcripts many times a second during a busy session; handle a batch, not every write. Never poll directories.
+- **File watching:** FSEvents with a few seconds of latency to coalesce bursts. Agents append to transcripts many times a second during a busy session; handle a batch, not every write. The session observer periodically reconciles missed events.
 - **Imports:** incremental from a stored byte offset, streaming line by line, never reading a whole file into memory. Decode only the usage fields. Run at `.utility` QoS, or `.background` for the first-run import of history, off the main actor.
 - **First-run import:** resumable (offsets are committed as it goes), so quitting or crashing midway doesn't start over.
-- **Pid liveness checks** (step 3): run only while leases exist, folded into the expiry timer, not a separate poll.
+- **Pid liveness checks** use process exit notifications backed by observer health checks.
 - **Lid helper renewals** (every 30s) run only while lid-closed mode is engaged.
 - **Ledger:** aggregates are recomputed after an import batch and cached for the UI.
 - **Check it:** `top -pid <pid> -stats pid,cpu,mem,idlew,power` over a few minutes, idle and with an agent busy. A regression against this table is a bug.

@@ -49,6 +49,8 @@ public final class StatusDirectoryAdapter {
         self.log = Logger(subsystem: "com.westvold.ohmai", category: "\(name)-adapter")
     }
 
+    isolated deinit { renewTimer?.cancel() }
+
     public func start() {
         exitWatcher = ProcessExitWatcher { [weak self] _ in self?.rescan() }
         startWatching()

@@ -1,0 +1,132 @@
+import Foundation
+import OhmaiCore
+import Synchronization
+
+/// A single app-owned watch process. Every connection must start at sequence zero.
+/// A nil delivery withdraws the previous snapshot before a retry or wake.
+@MainActor
+public final class WatchClient {
+    private let executable: URL
+    private let home: URL
+    private let timeout: Duration
+    private let retry: Duration
+    private var failures = 0
+    private var task: Task<Void, Never>?
+    private var watchdog: Task<Void, Never>?
+    private var process: Process?
+    private var lastFrame: ContinuousClock.Instant = .now
+    public var onSnapshot: (@MainActor (WatchSnapshot?, Int32?) -> Void)?
+
+    public init(executable: URL, home: URL, timeout: Duration = .seconds(15), retry: Duration = .seconds(5)) {
+        self.executable = executable
+        self.home = home
+        self.timeout = timeout
+        self.retry = retry
+    }
+
+    isolated deinit { stop() }
+
+    public func start() {
+        guard task == nil else { return }
+        let child = Process()
+        child.executableURL = executable
+        child.arguments = ["watch", "--json"]
+        // The Swift adapters use the standard home. Do not inherit arbitrary
+        // provider, loader or shell overrides from the launching environment.
+        child.environment = ["HOME": home.path, "OHMAI_WATCH_USAGE": "0"]
+        child.standardInput = FileHandle.nullDevice
+        child.standardError = FileHandle.nullDevice
+        let pipe = Pipe()
+        child.standardOutput = pipe
+        do {
+            try child.run()
+        } catch {
+            disconnected()
+            return
+        }
+        process = child
+        lastFrame = .now
+        let frames = Self.frames(from: pipe.fileHandleForReading)
+        task = Task { [weak self] in
+            for await snapshot in frames {
+                guard let self, self.process === child, !Task.isCancelled else { return }
+                if lastFrame.duration(to: .now) >= timeout { break }
+                lastFrame = .now
+                if let snapshot {
+                    failures = 0
+                    onSnapshot?(snapshot, child.processIdentifier)
+                }
+            }
+            if self?.process === child { self?.disconnected() }
+        }
+        watchdog = Task { [weak self, timeout] in
+            while let deadline = self?.lastFrame.advanced(by: timeout) {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                guard !Task.isCancelled, let self, self.process === child else { return }
+                if lastFrame.duration(to: .now) >= timeout {
+                    disconnected()
+                    return
+                }
+            }
+        }
+    }
+
+    public func stop() {
+        task?.cancel()
+        task = nil
+        watchdog?.cancel()
+        watchdog = nil
+        let child = process
+        process = nil
+        if let child, child.isRunning {
+            child.terminate()
+            // A stopped observer cannot act on pending termination until continued.
+            if child.isRunning { _ = child.resume() }
+        }
+    }
+
+    public func restart() {
+        stop()
+        failures = 0
+        onSnapshot?(nil, nil)
+        start()
+    }
+
+    private func disconnected() {
+        stop()
+        onSnapshot?(nil, nil)
+        let delay = min(.seconds(60), retry * (1 << failures))
+        failures = min(failures + 1, 4)
+        task = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.task = nil
+            self?.start()
+        }
+    }
+
+    /// FileHandle delivers reads on a background queue. Decode there and bound
+    /// queued observations even when the main actor is busy.
+    private nonisolated static func frames(from handle: FileHandle) -> AsyncStream<WatchSnapshot?> {
+        let decoder = Mutex(WatchStream(mode: "live", providers: Set(Agent.allCases)))
+        return AsyncStream(bufferingPolicy: .bufferingOldest(4)) { stream in
+            stream.onTermination = { _ in handle.readabilityHandler = nil }
+            handle.readabilityHandler = { input in
+                let bytes = input.availableData
+                guard !bytes.isEmpty else {
+                    stream.finish()
+                    return
+                }
+                do {
+                    try decoder.withLock { parser in
+                        try parser.read(bytes) { snapshot in
+                            if case .dropped = stream.yield(snapshot) { stream.finish() }
+                        }
+                    }
+                } catch {
+                    stream.finish()
+                }
+            }
+        }
+    }
+}

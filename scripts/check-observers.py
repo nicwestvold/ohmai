@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import signal
 import statistics
 import subprocess
 import tempfile
@@ -89,6 +90,8 @@ class Trial:
             if source == "rust":
                 self.child = event["child"]
         elif source == "lost":
+            if any(sum(event[k]) for k in AGENTS):
+                raise RuntimeError("Retained claims after observer loss")
             self.state.pop("rust", None)
             self.child = None
             self.lost += 1
@@ -180,6 +183,17 @@ class Trial:
                   [2, 0, 0, 0, 0, 0])
         self.step("PID reuse", lambda: status(self.claude, self.b.pid, "busy", reused=True), busy)
         self.step("quiet session", lambda: status(self.claude, self.a.pid, "busy", age=7200), empty)
+        if self.mode == "rust":
+            self.step("long wait", lambda: status(self.claude, self.a.pid, "waiting", age=1200), waiting)
+            self.step("wait cap", lambda: status(self.claude, self.a.pid, "waiting", age=3700), empty)
+            project = self.root / ".claude/projects/demo"
+            project.mkdir()
+            (project / "shared.jsonl").touch()
+            self.step("recent transcript", lambda: status(self.claude, self.a.pid, "busy", age=7200), busy)
+            bad = self.claude / f"{self.b.pid}.json"
+            self.step("partial coverage", lambda: bad.write_text("{"), busy)
+            self.step("full coverage", bad.unlink, busy)
+            self.step("back to Rust", lambda: status(self.claude, self.a.pid, "idle"), empty)
         self.step("Pi waits", lambda: status(self.pi, self.b.pid, "waiting"), [0, 0, 0, 0, 0, 1])
         self.step("Pi resumes", lambda: status(self.pi, self.b.pid, "busy"), [0, 0, 0, 0, 1, 0])
         self.step("Pi crash", lambda: (self.b.kill(), self.b.wait()), empty, timed=False)
@@ -202,6 +216,24 @@ class Trial:
             if self.lost != lost+1 or self.state.get("rust") != waiting or self.child in (None, pid):
                 raise RuntimeError("Observer did not recover after disconnect")
             print("Recovered after observer exit", flush=True)
+            if self.mode == "rust":
+                pid = self.child
+                parent = subprocess.check_output(["/bin/ps", "-p", str(pid), "-o", "ppid="])
+                if int(parent) != self.app.pid:
+                    raise RuntimeError("Unexpected observer")
+                os.kill(pid, signal.SIGSTOP)
+                try:
+                    deadline = time.monotonic() + 26
+                    while self.child in (None, pid) and time.monotonic() < deadline:
+                        self.read(1)
+                    if self.lost != lost+2 or self.state.get("rust") != waiting or self.child in (None, pid):
+                        raise RuntimeError("Observer did not recover after a stall")
+                finally:
+                    old = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "ppid="], capture_output=True)
+                    if old.stdout.strip() == str(self.app.pid).encode():
+                        os.kill(pid, signal.SIGCONT)
+                        raise RuntimeError("Stalled observer remained alive after restart")
+                print("Recovered after observer stall", flush=True)
         self.step("Claude exit", lambda: (self.a.terminate(), self.a.wait()), empty, timed=False)
 
         def append(event):
