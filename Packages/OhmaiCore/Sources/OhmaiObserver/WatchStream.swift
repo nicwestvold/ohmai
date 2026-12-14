@@ -5,12 +5,13 @@ import OhmaiCore
 public struct WatchSnapshot: Decodable, Sendable {
     let version: Int
     let mode: String
-    let reports: [Report]
+    var reports: [Report]
+    var checked_at_ms: Int64?
 
     struct Report: Decodable, Sendable {
         let provider: String
         let coverage: String
-        let sessions: [Session]
+        var sessions: [Session]
     }
 
     struct Session: Decodable, Sendable {
@@ -42,8 +43,10 @@ struct WatchStream {
     private var sequence: UInt64 = 0
     private var initial: WatchSnapshot?
     private var buffer = Data()
+    private var activity: TranscriptWrites?
 
-    init(mode: String, providers: Set<Agent>, limit: Int = 8 * 1024 * 1024) {
+    init(mode: String, providers: Set<Agent>, limit: Int = 8 * 1024 * 1024, home: URL? = nil) {
+        self.activity = home.map(TranscriptWrites.init)
         self.mode = mode
         self.providers = providers
         self.limit = limit
@@ -69,11 +72,11 @@ struct WatchStream {
                 initial = snapshot
             case (1, .ready, nil):
                 guard let initial else { throw Failure.invalidStream }
-                emit(initial)
+                emit(activity?.supplement(initial) ?? initial)
                 self.initial = nil
             case (2..., .update, let snapshot?):
                 try validate(snapshot)
-                emit(snapshot)
+                emit(activity?.supplement(snapshot) ?? snapshot)
             case (2..., .heartbeat, nil):
                 emit(nil)
             default:

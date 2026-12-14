@@ -9,7 +9,7 @@ ohmai ("oh my ai") is a macOS menu bar app that:
 
 For each agent's hooks and data formats, see [agent-integrations.md](agent-integrations.md).
 
-The [CLI and observation engine](cli.md#evaluate-mac-integration) can run alongside the Swift adapters in an opt-in Debug build. Only Swift supplies app state, power leases and usage totals.
+The bundled [Rust observer](cli.md#evaluate-mac-integration) supplies session metadata. Swift owns app state, power leases and usage totals. Debug builds can compare both observers.
 
 ## v1 scope
 
@@ -106,7 +106,7 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 
 **Parts:**
 - **App:** SwiftUI `MenuBarExtra`, `LSUIElement` (menu bar only, no Dock icon), macOS 26+.
-- **Ingest:** Claude and pi use per-process status files. Codex uses rollout events. Build 13 uses a bundled [Rust observer](cli.md#evaluate-mac-integration) for session discovery. Swift maps validated snapshots into `LeaseBook` and owns all policy, assertion and usage decisions. Swift adapters can independently take over individual providers.
+- **Ingest:** Claude and pi use per-process status files. Codex uses rollout events. The app uses a bundled [Rust observer](cli.md#evaluate-mac-integration) for session discovery. Swift maps validated snapshots into `LeaseBook` and owns all policy, assertion and usage decisions. Swift adapters can independently take over individual providers.
 - **Watchers:** FSEvents over the transcript and rollout directories. Imports are incremental: store a byte offset per file and never re-read from the start.
 - **Distribution:** built for personal use first, possibly open-sourced later. It can't use the App Store sandbox, because it reads `~/.claude`, `~/.codex` and `~/.pi`.
   - **Signing:** the user's existing paid Developer ID account. Register app IDs for the app and the lid helper, and sign with Developer ID Application + notarization from day one, so builds behave like release builds (helper approval, Gatekeeper).
@@ -115,7 +115,7 @@ The **dropdown** (built, 2026-11-15) is about agents and usage; it never mention
 
 ## Activity and leases
 
-- Swift projects each complete live report to activity events using the provider evidence timestamp. Partial or unavailable reports and expired signals trigger independent Swift observation for that provider. Missing sessions release immediately. A failed stream clears existing claims before retrying.
+- Swift keeps source evidence separate from full process rechecks. Only partial or unavailable reports trigger independent Swift observation for that provider. Expired signals release the lease. Three unexpected child failures in two minutes select Swift for the rest of this launch. Missing sessions release immediately. A failed stream clears existing claims before retrying.
 - `busy` and `waiting` grant or renew a lease. `idle` and `gone` release it.
 - **A lease expires** if any of these happen:
   - no signal for N minutes (default 10)
@@ -274,7 +274,7 @@ ohmai runs all day in the background, so it must cost nothing when idle and stay
 |---|---|
 | Idle (no leases) | Target near-zero CPU. Build 13 adds a 15-second stream watchdog and the observer’s five-second health checks and minute reconciliation. No lease timer while idle. Measure both processes together. |
 | Leases held | One lease timer for the earliest expiry with 2s tolerance, in addition to stream health checks. |
-| Agent sessions active | Each adapter may hold **one** renewal timer while its own sessions are busy or waiting, only when the agent gives no heartbeat (Claude: re-read `~/.claude/sessions/` every 30s, 5s tolerance). Process exit is noticed via kqueue (`NOTE_EXIT`), not polling. |
+| Agent sessions active | Full process rechecks use the existing minute reconciliation. Kqueue reports process exit. A fallback Swift adapter may run one 30-second renewal timer while tracking active sessions. |
 | Memory | Physical footprint under 30 MB at steady state (step 1 measured 17 MB). |
 | Dropdown | Live-updating views (e.g. "busy 4m") only update while the dropdown is open. Usage totals are cached, not queried on each render. |
 

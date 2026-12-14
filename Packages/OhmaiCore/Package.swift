@@ -22,7 +22,7 @@ let package = Package(
         // Domain types, leases and the pure `Policy`. Foundation only: no I/O.
         .target(name: "OhmaiCore"),
         // Session observer client. No access to power assertions or the usage ledger.
-        .target(name: "OhmaiObserver", dependencies: ["OhmaiCore"]),
+        .target(name: "OhmaiObserver", dependencies: ["OhmaiCore", "OhmaiClaudeAdapter", "OhmaiPiAdapter"]),
         .testTarget(
             name: "OhmaiObserverTests",
             dependencies: ["OhmaiObserver", "OhmaiAdapterSupport", "OhmaiClaudeAdapter", "OhmaiCodexAdapter", "OhmaiPiAdapter"]
@@ -50,7 +50,7 @@ let package = Package(
         // Usage records, the bundled price table, month-over-month comparison. Pure.
         .target(name: "OhmaiUsage", dependencies: ["OhmaiCore"], resources: [.copy("Resources/prices.json")]),
         .testTarget(name: "OhmaiUsageTests", dependencies: ["OhmaiUsage"]),
-        // THE privacy boundary: the only module that reads transcripts. Returns usage records only.
+        // Swift usage parsing returns usage records only.
         .target(name: "OhmaiTranscripts", dependencies: ["OhmaiCore", "OhmaiUsage"]),
         // SQLite usage store (system libsqlite3) and the incremental importer.
         .target(

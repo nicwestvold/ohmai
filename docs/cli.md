@@ -88,13 +88,17 @@ Use [agent integration notes](agent-integrations.md) and [sanitized Swift fixtur
 
 ## Evaluate Mac integration
 
-The release script embeds a signed, universal `ohmai-observer` in `Contents/MacOS`. The app launches it directly with `watch --json`, the standard home and `OHMAI_WATCH_USAGE=0`. The app keeps its existing Swift importer and ledger. There is no PATH lookup, external CLI installation, socket connection or daemon. A plain Xcode build without the binary uses the Swift adapters.
+The release script embeds a signed, universal `ohmai-observer` in `Contents/MacOS`. The app launches it directly with `watch --json`, the standard home, `OHMAI_APP_OBSERVER=1` and `OHMAI_WATCH_USAGE=0`. The app keeps its existing Swift importer and ledger. There is no PATH lookup, external CLI installation, socket connection or daemon. A plain Xcode build without the binary uses the Swift adapters.
 
 `OhmaiObserver.WatchClient` decodes v1 live snapshots off the main actor. A sequence-zero snapshot followed by readiness establishes the initial state. Updates replace the entire state. Metadata includes the working directory for the menu. Heartbeats establish responsiveness only. A sequence gap, malformed frame, EOF, 15 seconds of silence, a line over 8 MiB or overflow of the four-frame queue invalidates the stream. No raw child output is logged.
 
 The app clears leases on disconnect or wake. Wake starts a fresh child immediately. The first two unexpected losses in two minutes retry after five and ten seconds. A second consecutive loss without a ready snapshot activates Swift while retrying. Three losses within two minutes, even across ready snapshots, switch to Swift until relaunch. Deliberate wake restarts do not count as failures. A [startup preference](install.md#troubleshooting-session-detection) disables the child entirely. Quitting stops the child.
 
-For complete reports Swift requires a live process, timestamped evidence and a known activity. Codex needs an open turn with a live writer. Conversation identity survives subsequent appends. Expiry uses the source timestamp. Each provider gets one owner. Partial or unavailable coverage, a long wait or a busy status past the signal timeout hands the provider to its Swift adapter for independent evidence, including transcript modification times. The waiting cap still counts from the original status change. A fresh complete report takes ownership back and releases the fallback watcher.
+For complete reports Swift requires a live process, timestamped evidence and a known activity. Codex needs an open turn with a live writer. Conversation identity survives subsequent appends. Only partial or unavailable coverage starts an independent Swift watcher for that provider. A complete report takes ownership back and releases the fallback watcher.
+
+The app-owned stream includes `checked_at_ms`, the timestamp of the last full discovery with fresh PID and writer checks. The existing minute reconciliation emits a replacement snapshot for live active sessions even when their status is unchanged. Standalone watch output is unchanged. Heartbeats and unrelated file changes cannot advance this timestamp.
+
+The signal timeout counts from the later of the source evidence and the process check. A busy lease also expires at the quiet limit measured from actual activity. A waiting lease remains capped from the original status change. For busy Claude and pi sessions with unchanged status for ten minutes, the Swift pipe reader checks transcript modification times off the main actor. It caches lookups per session until the next full check. This uses the existing metadata readers without starting Swift directory watchers or opening transcript contents.
 
 ### Debug diagnostics
 

@@ -36,7 +36,7 @@ public final class WatchClient {
         child.arguments = ["watch", "--json"]
         // The Swift adapters use the standard home. Do not inherit arbitrary
         // provider, loader or shell overrides from the launching environment.
-        child.environment = ["HOME": home.path, "OHMAI_WATCH_USAGE": "0"]
+        child.environment = ["HOME": home.path, "OHMAI_WATCH_USAGE": "0", "OHMAI_APP_OBSERVER": "1"]
         child.standardInput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
         let pipe = Pipe()
@@ -49,7 +49,7 @@ public final class WatchClient {
         }
         process = child
         lastFrame = .now
-        let frames = Self.frames(from: pipe.fileHandleForReading)
+        let frames = Self.frames(from: pipe.fileHandleForReading, home: home)
         task = Task { [weak self] in
             for await snapshot in frames {
                 guard let self, self.process === child, !Task.isCancelled else { return }
@@ -113,8 +113,8 @@ public final class WatchClient {
 
     /// FileHandle delivers reads on a background queue. Decode there and bound
     /// queued observations even when the main actor is busy.
-    private nonisolated static func frames(from handle: FileHandle) -> AsyncStream<WatchSnapshot?> {
-        let decoder = Mutex(WatchStream(mode: "live", providers: Set(Agent.allCases)))
+    private nonisolated static func frames(from handle: FileHandle, home: URL) -> AsyncStream<WatchSnapshot?> {
+        let decoder = Mutex(WatchStream(mode: "live", providers: Set(Agent.allCases), home: home))
         return AsyncStream(bufferingPolicy: .bufferingOldest(4)) { stream in
             stream.onTermination = { _ in handle.readabilityHandler = nil }
             handle.readabilityHandler = { input in

@@ -164,6 +164,17 @@ fn table(snapshot: &Snapshot) -> String {
     output
 }
 
+fn has_active_sessions(snapshot: &Snapshot) -> bool {
+    snapshot.reports.iter().any(|report| {
+        report.coverage == Coverage::Complete
+            && report.sessions.iter().any(|row| {
+                row.liveness == Liveness::Alive
+                    && (matches!(row.activity, Activity::Working | Activity::Waiting)
+                        || row.turn == Turn::Open)
+            })
+    })
+}
+
 /// Sequence numbers are scoped to a single child process. Each update replaces
 /// the full snapshot, including removals and provider coverage changes.
 pub fn watch(
@@ -173,6 +184,11 @@ pub fn watch(
 ) -> std::io::Result<()> {
     use std::time::{Duration, Instant};
     let mut stream = observer.watch();
+    // Only the bundled app needs periodic proof of process identity. Reuse
+    // discovery already done by watch. Standalone output stays change-driven.
+    let app = json
+        && stream.current().mode == Mode::Live
+        && std::env::var_os("OHMAI_APP_OBSERVER").as_deref() == Some(std::ffi::OsStr::new("1"));
     let mut sequence = 0u64;
     let mut _collector = None;
 
@@ -196,6 +212,9 @@ pub fn watch(
             }
             if matches!(event, "snapshot" | "update") {
                 record["snapshot"] = machine(stream.current()).map_err(std::io::Error::other)?;
+                if app {
+                    record["snapshot"]["checked_at_ms"] = json!(millis(stream.last_full_scan()));
+                }
             }
             serde_json::to_writer(&mut out, &record).map_err(std::io::Error::from)?;
             writeln!(out)?;
@@ -220,8 +239,9 @@ pub fn watch(
             continue;
         }
         // Flush the initial snapshot and readiness before starting any accounting.
-        // The Mac app already has its own importer during side-by-side evaluation.
+        // The Mac app owns its importer.
         if stream.current().mode == Mode::Live
+            && !app
             && matches!(event, "snapshot" | "ready")
             && std::env::var_os("OHMAI_WATCH_USAGE").as_deref() != Some(std::ffi::OsStr::new("0"))
         {
@@ -232,7 +252,12 @@ pub fn watch(
         }
         let last = Instant::now();
         loop {
-            if stream.wait() {
+            let checked = stream.last_full_scan();
+            if stream.wait()
+                || (app
+                    && stream.last_full_scan() != checked
+                    && has_active_sessions(stream.current()))
+            {
                 event = "update";
                 break;
             }

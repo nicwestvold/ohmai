@@ -235,7 +235,7 @@ fn app_owned_watch_never_creates_a_second_ledger() {
     let home = tmp.path();
     let mut child = cli(home)
         .args(["watch", "--json"])
-        .env("OHMAI_WATCH_USAGE", "0")
+        .env("OHMAI_APP_OBSERVER", "1")
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -247,6 +247,11 @@ fn app_owned_watch_never_creates_a_second_ledger() {
         .into_iter()
         .map(|line| {
             let data: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if data["event"] == "snapshot" {
+                assert_eq!(data["snapshot"]["checked_at_ms"], data["at_ms"]);
+            } else {
+                assert!(data.get("snapshot").is_none());
+            }
             data["event"].as_str().unwrap().to_owned()
         })
         .collect();

@@ -55,17 +55,87 @@ struct ProjectionTests {
         }
     }
 
-    @Test func expiresIntoIndependentScanAndReturnsToRust() {
+    @Test func replacedStatusWithOlderEvidenceWithdrawsPreviousClaim() {
+        var book = LeaseBook()
+        let busy = snapshot()
+        #expect(busy.apply(to: &book, swiftProviders: [], now: now, prefs: .default).isEmpty)
+        #expect(book.leases.count == 1)
+        var replacement = snapshot(since: 1_000_000, evidence: 1_000_000)
+        replacement.checked_at_ms = 9_950_000
+        #expect(replacement.apply(to: &book, swiftProviders: [], now: now, prefs: .default).isEmpty)
+        #expect(book.leases.isEmpty)
+    }
+
+    @Test func rechecksKeepLongSessionsWithRustAndRespectBothLimits() {
+        for state in ["waiting", "working"] {
+            var book = LeaseBook()
+            var input = snapshot(.pi, state: state, since: 8_000_000, evidence: 8_000_000)
+            input.checked_at_ms = 10_000_000
+            #expect(input.apply(to: &book, swiftProviders: [], now: now, prefs: .default).isEmpty)
+            #expect(book.leases.first?.lastSignalAt == now)
+            #expect(book.leases.first?.activitySince == now.addingTimeInterval(-2000))
+            let later = now.addingTimeInterval(600)
+            #expect(input.apply(to: &book, swiftProviders: [], now: later, prefs: .default).isEmpty)
+            #expect(book.leases.isEmpty)
+            input.checked_at_ms = 11_590_000
+            #expect(input.apply(to: &book, swiftProviders: [], now: now.addingTimeInterval(1590), prefs: .default).isEmpty)
+            #expect(book.nextExpiry(prefs: .default) == now.addingTimeInterval(1600))
+            input.checked_at_ms = 11_610_000
+            #expect(input.apply(to: &book, swiftProviders: [], now: now.addingTimeInterval(1610), prefs: .default).isEmpty)
+            #expect(book.leases.isEmpty)
+        }
+    }
+
+    @Test func checksNeverReviveUnverifiedRows() {
+        for var input in [snapshot(liveness: "unknown"), snapshot(pid: nil), snapshot(evidence: nil),
+                          snapshot(.codex, state: "unknown", turn: "completed"), snapshot(state: "waiting", since: nil)] {
+            input.checked_at_ms = 10_000_000
+            #expect(preview(input).leases.isEmpty)
+        }
+        var future = snapshot(since: 8_000_000, evidence: 8_000_000)
+        future.checked_at_ms = 10_005_000
+        #expect(preview(future).leases.isEmpty)
+    }
+
+    @Test func piProofOfLifeIsScopedToTheRightSessionAndCheck() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "Library/Application Support/ohmai/pi")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let transcript = home.appending(path: "demo.jsonl")
+        try Data().write(to: transcript)
+        let status = folder.appending(path: "1.json")
+        func writeStatus(_ id: String) throws {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "pid": 1, "sessionId": id, "status": "busy", "sessionFile": transcript.path
+            ])
+            try data.write(to: status)
+        }
+        try writeStatus("another-session")
+        var input = snapshot(.pi, since: 1_000_000, evidence: 1_000_000)
+        let stamp = Int64(Date.now.timeIntervalSince1970 * 1000)
+        input.checked_at_ms = stamp - 1000
+        var writes = TranscriptWrites(home: home)
+        #expect(writes.supplement(input).reports[0].sessions[0].last_evidence_at_ms == 1_000_000)
+        try writeStatus("demo")
+        #expect(writes.supplement(input).reports[0].sessions[0].last_evidence_at_ms == 1_000_000)
+        input.checked_at_ms = stamp
+        let fresh = writes.supplement(input)
+        #expect(fresh.reports[0].sessions[0].last_evidence_at_ms != 1_000_000)
+        #expect(fresh.reports[0].sessions[0].activity_since_ms == 1_000_000)
+    }
+
+    @Test func incompleteCoverageAloneHandsOffAndReturnsToRust() {
         var book = LeaseBook()
         let wait = snapshot(.pi, state: "waiting")
         #expect(wait.apply(to: &book, swiftProviders: [], now: now, prefs: .default).isEmpty)
         let later = now.addingTimeInterval(600)
-        let fallback = wait.apply(to: &book, swiftProviders: [], now: later, prefs: .default)
+        let incomplete = snapshot(.pi, coverage: "partial")
+        let fallback = incomplete.apply(to: &book, swiftProviders: [], now: later, prefs: .default)
         #expect(fallback == [.pi])
         #expect(book.leases.isEmpty)
         let key = SessionKey(agent: .pi, sessionId: "demo", pid: 1)
         book.apply(ActivityEvent(session: key, activity: .waiting, at: later, since: now), now: later)
-        let incomplete = snapshot(.pi, coverage: "partial")
         #expect(incomplete.apply(to: &book, swiftProviders: fallback, now: later, prefs: .default) == [.pi])
         #expect(book.leases.first?.lastSignalAt == later)
         let idle = snapshot(.pi, state: "idle")
@@ -76,7 +146,8 @@ struct ProjectionTests {
     @Test func appendsKeepTheStartAndMissingRowsRelease() {
         var book = LeaseBook()
         for time: Int64 in [9_980_000, 9_999_000] {
-            let open = snapshot(.codex, state: "unknown", turn: "open", since: nil, evidence: time)
+            var open = snapshot(.codex, state: "unknown", turn: "open", since: nil, evidence: time)
+            open.checked_at_ms = 9_998_000
             #expect(open.apply(to: &book, swiftProviders: [], now: now, prefs: .default).isEmpty)
         }
         #expect(book.leases.first?.activitySince == now.addingTimeInterval(-20))

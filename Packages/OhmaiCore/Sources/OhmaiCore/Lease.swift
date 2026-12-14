@@ -15,18 +15,21 @@ public struct Lease: Sendable, Equatable {
     public var kind: Kind
     public let grantedAt: Date
     public var lastSignalAt: Date
+    /// Source evidence stays distinct from a successful process recheck.
+    public var lastEvidenceAt: Date?
     public var project: String?
     /// When the session entered its current activity. For display ("busy · 9m").
     public var activitySince: Date
 
     public init(
         session: SessionKey, kind: Kind, grantedAt: Date, lastSignalAt: Date,
-        project: String? = nil, activitySince: Date? = nil
+        project: String? = nil, activitySince: Date? = nil, lastEvidenceAt: Date? = nil
     ) {
         self.session = session
         self.kind = kind
         self.grantedAt = grantedAt
         self.lastSignalAt = lastSignalAt
+        self.lastEvidenceAt = lastEvidenceAt
         self.project = project
         self.activitySince = activitySince ?? grantedAt
     }
@@ -37,7 +40,8 @@ public struct Lease: Sendable, Equatable {
         let signalExpiry = lastSignalAt.addingTimeInterval(prefs.signalTimeout)
         switch kind {
         case .busy:
-            return signalExpiry
+            guard let lastEvidenceAt else { return signalExpiry }
+            return min(signalExpiry, lastEvidenceAt.addingTimeInterval(prefs.busyQuietLimit))
         case .waiting(let since):
             return min(signalExpiry, since.addingTimeInterval(prefs.waitingCap))
         }
@@ -67,9 +71,9 @@ public struct LeaseBook: Sendable, Equatable {
     ///
     /// The agent-reported `since` is clamped to `at` and only ever moves the waiting cap's
     /// start *earlier*, so it can shorten a waiting lease but never extend one.
-    public mutating func apply(_ event: ActivityEvent, now: Date) {
+    public mutating func apply(_ event: ActivityEvent, now: Date, lastEvidenceAt: Date? = nil) {
         let at = min(event.at, now)
-        let since = min(event.since ?? at, at)
+        let since = min(event.since ?? lastEvidenceAt ?? at, at)
         let key = event.session
 
         switch event.activity {
@@ -81,12 +85,13 @@ public struct LeaseBook: Sendable, Equatable {
                 let kind: Lease.Kind = event.activity == .busy ? .busy : .waiting(since: since)
                 leasesBySession[key] = Lease(
                     session: key, kind: kind, grantedAt: at, lastSignalAt: at,
-                    project: event.project, activitySince: since)
+                    project: event.project, activitySince: since, lastEvidenceAt: lastEvidenceAt)
                 return
             }
             // Ignore stale, out-of-order signals.
             guard at >= lease.lastSignalAt else { return }
             lease.lastSignalAt = at
+            lease.lastEvidenceAt = lastEvidenceAt
             if let project = event.project { lease.project = project }
             switch (lease.kind, event.activity) {
             case (.waiting(let started), .waiting):

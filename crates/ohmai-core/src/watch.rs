@@ -97,6 +97,7 @@ pub struct Watch {
     tick: Instant,
     reconcile: Instant,
     current: Snapshot,
+    last_full_scan: SystemTime,
 }
 
 impl Observer {
@@ -135,6 +136,7 @@ impl Observer {
             notifications,
             tick: Instant::now(),
             reconcile: Instant::now(),
+            last_full_scan: current.observed_at,
             current,
         }
     }
@@ -143,6 +145,12 @@ impl Observer {
 impl Watch {
     pub fn current(&self) -> &Snapshot {
         &self.current
+    }
+
+    /// Time of the last complete pass through discovery, including fresh process
+    /// identity and writer checks. An unrelated notification never advances it.
+    pub fn last_full_scan(&self) -> SystemTime {
+        self.last_full_scan
     }
 
     pub fn codex_server_connected(&self) -> Option<bool> {
@@ -226,6 +234,7 @@ impl Watch {
             }
             updated |= next.reports != self.current.reports;
             self.current = next;
+            self.last_full_scan = now;
         } else {
             if tick && matches!(self.observer.sources, Sources::Live { .. }) {
                 self.observer.codex.check_cached(&mut changed);

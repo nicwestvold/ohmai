@@ -54,6 +54,17 @@ public enum PiStatusFile {
         )
     }
 
+    /// Reuse the extension's transcript location without starting a directory watcher.
+    package static func lastWrite(for key: SessionKey, directory: URL) -> Date? {
+        let file = directory.appending(path: "\(key.pid).json")
+        guard let attrs = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              attrs.isRegularFile == true, attrs.isSymbolicLink != true, let size = attrs.fileSize, size <= 64 * 1024,
+              let data = try? Data(contentsOf: file), let record = parse(data),
+              record.key == key, record.status == .busy
+        else { return nil }
+        return SessionFileActivity().lastWrite(for: record)
+    }
+
     private static func millis(_ value: Any?) -> Date? {
         (value as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
     }

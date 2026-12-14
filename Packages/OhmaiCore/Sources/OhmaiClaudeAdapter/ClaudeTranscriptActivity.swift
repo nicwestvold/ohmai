@@ -49,6 +49,7 @@ public final class ClaudeTranscriptActivity: TranscriptActivity, @unchecked Send
         for folder in folders {
             let candidate = folder.appending(path: "\(sessionId).jsonl")
             if fm.fileExists(atPath: candidate.path) {
+                if found.count >= 512 { found.removeAll(keepingCapacity: true) }
                 found[sessionId] = candidate
                 return candidate
             }
