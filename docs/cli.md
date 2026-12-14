@@ -41,13 +41,13 @@ crates/
     tests/                      executable tests
 App/Debug/CLIComparison.swift   opt-in Debug wiring and aggregate diagnostics
 Packages/OhmaiCore/
-  Sources/OhmaiObserver/        child lifecycle, v1 stream reader and comparison
+  Sources/OhmaiObserver/        child lifecycle, v1 stream reader, lease projection and Debug comparison
   Tests/OhmaiObserverTests/     synthetic comparisons and failure cases
 App/, Packages/, LidHelper/     Swift app, Swift packages and root helper
 Config/, project.yml, scripts/  existing Mac build and release tooling
 ```
 
-Run Cargo from the repo root. The Rust binary goes under `target/`. Only the optional comparison build requires Rust. The CLI depends on `ohmai-core` and `ohmai-usage`. The two libraries have no dependency on one another.
+Run Cargo from the repo root. The Rust binary goes under `target/`. The release script and optional comparison build require Rust. Plain Xcode builds use Swift alone. The CLI depends on `ohmai-core` and `ohmai-usage`. The two libraries have no dependency on one another.
 
 ```text
 Claude status files ─┐
@@ -55,14 +55,16 @@ Pi status files ─────┼─► provider reports ─► snapshot ─►
 Codex rollouts ──────┘          │
                                └─► live observer   ─► ohmai watch --json
                                                           │
-                                              Debug comparison ◄─ Swift adapter events
+                                                     WatchClient
                                                           │
-                                                   Aggregate counts
+                                              Swift session projection
+                                                          │
+                                                    LeaseBook ─► UI and Policy
 ```
 
 The [model](../crates/ohmai-core/src/model.rs) groups sessions by provider so a failed scan remains visible even when another succeeds. Provider plus session ID identifies a conversation. A process is a separate observation and a PID alone cannot establish identity. Keep the time of the scan distinct from the last source evidence and the start of the reported activity. A new scan of an old rollout cannot establish fresh progress.
 
-The CLI owns the public wire format. The Debug client launches the bundled executable by absolute path as an unprivileged child. It has no connection to the lid helper. A disconnect invalidates the comparison. Only a fresh snapshot and readiness can restore it.
+The CLI owns the public wire format. The app launches the bundled executable by absolute path as an unprivileged child. The child has no connection to the lid helper.
 
 ## Usage collection
 
@@ -121,3 +123,7 @@ One sequential run of `python3 scripts/check-observers.py --idle 60 --modes both
 All three completed 20 synthetic transitions. Both configurations with a child also recovered after a forced observer exit. The pilot exposed a Swift cursor error after an equal-length Codex replacement and almost five seconds of Rust exit detection lag. After the fixes, the Rust-driven preview cleared a Pi crash in 12 ms and a Claude exit in 9 ms. The Swift adapter re-read the replacement and released the old turn.
 
 These measurements describe this workload. Consecutive writes exercise different coalescing intervals. The first app launch can have colder caches. Startup, memory and wakeups need repeated trials before drawing conclusions about small differences. The test simulated a wake callback, used fake power controls, and did not exercise real sleep or long-term renewal. The side-by-side mode is for diagnosis only.
+
+### Build 13 validation on Apple silicon, 2026-12-14
+
+The integrated Debug run with `--idle 15 --modes rust` passed the synthetic transitions and recovered from both termination and suspension. It measured 19.72 MiB idle and 20.52 MiB peak physical footprint across the app and observer, with a median update latency of 218 ms. These short runs cannot establish a long-term memory trend. The Swift suite also exercised the signed universal observer extracted from the release archive. Intel execution, real sleep/wake and a full workday remain unverified.
