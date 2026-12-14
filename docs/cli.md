@@ -131,3 +131,11 @@ These measurements describe this workload. Consecutive writes exercise different
 ### Build 13 validation on Apple silicon, 2026-12-14
 
 The integrated Debug run with `--idle 15 --modes rust` passed the synthetic transitions and recovered from both termination and suspension. It measured 19.72 MiB idle and 20.52 MiB peak physical footprint across the app and observer, with a median update latency of 218 ms. These short runs cannot establish a long-term memory trend. The Swift suite also exercised the signed universal observer extracted from the release archive. Intel execution, real sleep/wake and a full workday remain unverified.
+
+### Build 14 validation on Apple silicon, 2026-12-14
+
+The signed candidate was archived from `6251b47`. Developer ID checks passed for the app, lid helper and observer. All three contain arm64 and x86_64 slices. The signed observer passed the synthetic Swift suite (228 passed, real import benchmark skipped). All 44 Rust tests passed.
+
+The integrated Debug harness found that an older replacement file could leave the preceding lease active. After the fix, `python3 scripts/check-observers.py --idle 65 --modes rust` passed all transitions. A 20-minute wait and a busy session with a recent transcript write stayed on Rust. Only Claude switched to Swift during a partial Claude report. The third forced failure switched the app to Swift through simulated wake. In a separate native watch run, a full check renewed process evidence after 60 seconds while the original wait timestamp survived eleven heartbeats.
+
+The app and observer together measured 19.78 MiB at the start of the idle interval, 19.88 MiB at the end, 0.185% of one core during idle and 20.77 MiB peak sampled footprint. Median transition latency was 218 ms. These are short synthetic measurements. The Intel slice could not execute on this host. Intel hardware, extended idle and workday measurements, and real sleep/wake remain open before public release.
