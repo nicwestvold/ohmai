@@ -10,7 +10,10 @@ import OhmaiPiAdapter
 struct TranscriptWrites: Sendable {
     private let claude: ClaudeTranscriptActivity
     private let piDirectory: URL
-    private var cache: [SessionKey: Int64] = [:]
+    /// Only transcript times. `.some(nil)` records that no transcript was found, so the
+    /// row's own evidence is used. Never cache status evidence: it can change before
+    /// the next check and must not be replaced by an older reading.
+    private var cache: [SessionKey: Int64?] = [:]
     private var lastCheck: Int64?
 
     init(home: URL) {
@@ -42,13 +45,11 @@ struct TranscriptWrites: Sendable {
                     let write = agent == .claude
                         ? claude.lastWrite(sessionId: key.sessionId)
                         : PiStatusFile.lastWrite(for: key, directory: piDirectory)
-                    if let write, write <= now {
-                        cache[key] = Int64(write.timeIntervalSince1970 * 1000)
-                    } else {
-                        cache[key] = stamp
-                    }
+                    cache[key] = .some(write.flatMap { $0 <= now ? Int64($0.timeIntervalSince1970 * 1000) : nil })
                 }
-                result.reports[i].sessions[j].last_evidence_at_ms = max(stamp, cache[key] ?? stamp)
+                if case let transcript?? = cache[key] {
+                    result.reports[i].sessions[j].last_evidence_at_ms = max(stamp, transcript)
+                }
             }
         }
         for key in cache.keys where !current.contains(key) { cache[key] = nil }

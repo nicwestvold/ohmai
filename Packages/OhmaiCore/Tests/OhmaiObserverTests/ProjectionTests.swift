@@ -125,6 +125,26 @@ struct ProjectionTests {
         #expect(fresh.reports[0].sessions[0].activity_since_ms == 1_000_000)
     }
 
+    /// Within one process check, a later status rewrite with older evidence must not
+    /// inherit the earlier reading. Only transcript times may be cached.
+    @Test func olderStatusEvidenceIsNotReplacedByACachedReading() {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        var writes = TranscriptWrites(home: home)
+        let checked = Int64(Date.now.timeIntervalSince1970 * 1000)
+        var recent = snapshot(.claude, since: checked - 5000, evidence: checked - 5000)
+        recent.checked_at_ms = checked
+        #expect(writes.supplement(recent).reports[0].sessions[0].last_evidence_at_ms == checked - 5000)
+        let old = checked - 7_200_000
+        var quiet = snapshot(.claude, since: old, evidence: old)
+        quiet.checked_at_ms = checked
+        let result = writes.supplement(quiet)
+        #expect(result.reports[0].sessions[0].last_evidence_at_ms == old)
+        var book = LeaseBook()
+        _ = result.apply(to: &book, swiftProviders: [], now: Date(timeIntervalSince1970: Double(checked) / 1000),
+                         prefs: .default)
+        #expect(book.leases.isEmpty)
+    }
+
     @Test func incompleteCoverageAloneHandsOffAndReturnsToRust() {
         var book = LeaseBook()
         let wait = snapshot(.pi, state: "waiting")
