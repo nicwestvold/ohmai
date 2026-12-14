@@ -10,16 +10,22 @@ public struct PriceTable: Sendable, Equatable {
         public let cacheRead: Double
         public let cacheWrite5m: Double
         public let cacheWrite1h: Double
+        /// Higher rates for a whole request whose input exceeds a threshold (OpenAI's long context).
+        public let longContext: LongContext?
 
-        public init(input: Double, output: Double, cacheRead: Double? = nil, cacheWrite5m: Double? = nil, cacheWrite1h: Double? = nil) {
+        public init(
+            input: Double, output: Double, cacheRead: Double? = nil, cacheWrite5m: Double? = nil,
+            cacheWrite1h: Double? = nil, longContext: LongContext? = nil
+        ) {
             self.input = input
             self.output = output
             self.cacheRead = cacheRead ?? input * 0.1
             self.cacheWrite5m = cacheWrite5m ?? input * 1.25
             self.cacheWrite1h = cacheWrite1h ?? input * 2
+            self.longContext = longContext
         }
 
-        private enum CodingKeys: String, CodingKey { case input, output, cacheRead, cacheWrite5m, cacheWrite1h }
+        private enum CodingKeys: String, CodingKey { case input, output, cacheRead, cacheWrite5m, cacheWrite1h, longContext }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -28,7 +34,37 @@ public struct PriceTable: Sendable, Equatable {
                 output: try c.decode(Double.self, forKey: .output),
                 cacheRead: try c.decodeIfPresent(Double.self, forKey: .cacheRead),
                 cacheWrite5m: try c.decodeIfPresent(Double.self, forKey: .cacheWrite5m),
-                cacheWrite1h: try c.decodeIfPresent(Double.self, forKey: .cacheWrite1h))
+                cacheWrite1h: try c.decodeIfPresent(Double.self, forKey: .cacheWrite1h),
+                longContext: try c.decodeIfPresent(LongContext.self, forKey: .longContext))
+        }
+
+        /// The rates for one request: the long-context tier once its input (uncached, cached
+        /// and cache writes together) exceeds the threshold.
+        func rates(forInput tokens: Int) -> (input: Double, output: Double, cacheRead: Double, cacheWrite5m: Double, cacheWrite1h: Double) {
+            if let long = longContext, tokens > long.above {
+                return (long.input, long.output, long.cacheRead, long.cacheWrite5m, long.cacheWrite1h)
+            }
+            return (input, output, cacheRead, cacheWrite5m, cacheWrite1h)
+        }
+    }
+
+    /// Every rate is listed explicitly: providers that use it publish all of them.
+    public struct LongContext: Sendable, Equatable, Decodable {
+        /// Input tokens per request above which the whole request uses these rates.
+        public let above: Int
+        public let input: Double
+        public let output: Double
+        public let cacheRead: Double
+        public let cacheWrite5m: Double
+        public let cacheWrite1h: Double
+
+        public init(above: Int, input: Double, output: Double, cacheRead: Double, cacheWrite5m: Double, cacheWrite1h: Double) {
+            self.above = above
+            self.input = input
+            self.output = output
+            self.cacheRead = cacheRead
+            self.cacheWrite5m = cacheWrite5m
+            self.cacheWrite1h = cacheWrite1h
         }
     }
 
@@ -71,7 +107,8 @@ public struct PriceTable: Sendable, Equatable {
             id.removeFirst(prefix.count)
         }
         if let p = models[id] { return p }
-        if let range = id.range(of: #"[-@]\d{8}$"#, options: .regularExpression) {
+        // Anthropic snapshots end in `-20250929`, OpenAI's in `-2026-12-11`.
+        if let range = id.range(of: #"([-@]\d{8}|-\d{4}-\d{2}-\d{2})$"#, options: .regularExpression) {
             id.removeSubrange(range)
             if let p = models[id] { return p }
         }
@@ -87,11 +124,12 @@ public struct PriceTable: Sendable, Equatable {
             return UsageTotals(tokens: record.totalTokens, cost: 0, unpricedTokens: record.totalTokens)
         }
         let perToken = 1.0 / 1_000_000
-        let cost = (Double(record.input) * p.input
-            + Double(record.output) * p.output
-            + Double(record.cacheRead) * p.cacheRead
-            + Double(record.cacheWrite5m) * p.cacheWrite5m
-            + Double(record.cacheWrite1h) * p.cacheWrite1h) * perToken
+        let rate = p.rates(forInput: record.input + record.cacheRead + record.cacheWrite5m + record.cacheWrite1h)
+        let cost = (Double(record.input) * rate.input
+            + Double(record.output) * rate.output
+            + Double(record.cacheRead) * rate.cacheRead
+            + Double(record.cacheWrite5m) * rate.cacheWrite5m
+            + Double(record.cacheWrite1h) * rate.cacheWrite1h) * perToken
         return UsageTotals(tokens: record.totalTokens, cost: cost)
     }
 }

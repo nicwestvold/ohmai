@@ -30,7 +30,9 @@ struct PriceTableTests {
     @Test func lookupStripsSnapshotsAndPrefixes() {
         #expect(table.price(for: "claude-sonnet-4-6-20260101") != nil)
         #expect(table.price(for: "anthropic.claude-opus-5-5") != nil)
-        #expect(table.price(for: "gpt-6.1-sol") == nil)
+        #expect(table.price(for: "gpt-6.3-astra-2026-12-11")?.input == 8)
+        #expect(table.price(for: "gpt-6.3-astra-20261211") != nil)
+        #expect(table.price(for: "gpt-6.3-astra-2026-12") == nil)
         #expect(table.price(for: "<synthetic>") == nil)
     }
 
@@ -48,8 +50,37 @@ struct PriceTableTests {
         #expect(t.fullyPriced)
     }
 
+    @Test func openAIRatesAreExplicit() throws {
+        // OpenAI's cache writes aren't Anthropic's 1.25x input.
+        let astra = try #require(table.price(for: "gpt-6.3-astra"))
+        #expect([astra.input, astra.cacheRead, astra.cacheWrite5m, astra.cacheWrite1h, astra.output] == [8, 0.40, 10, 20, 40])
+        let sol = try #require(table.price(for: "gpt-6.1-sol"))
+        #expect([sol.input, sol.cacheRead, sol.cacheWrite5m, sol.cacheWrite1h, sol.output] == [2, 0.10, 2.5, 5, 10])
+    }
+
+    @Test func codexCostAtTheStandardTier() {
+        // A typical Codex turn: mostly cached. 10K new, 200K cached, 2K out at Astra:
+        // 0.01 × 8 + 0.2 × 0.40 + 0.002 × 40 = 0.08 + 0.08 + 0.08 = 0.24
+        let t = table.totals(for: record(model: "gpt-6.3-astra", input: 10_000, output: 2_000, cacheRead: 200_000))
+        #expect(abs(t.cost - 0.24) < 1e-9)
+        #expect(t.fullyPriced)
+    }
+
+    @Test func longContextPricesTheWholeRequest() {
+        // Exactly at the threshold: standard. 272,000 input = 2.176.
+        let at = table.totals(for: record(model: "gpt-6.3-astra", input: 272_000))
+        #expect(abs(at.cost - 2.176) < 1e-9)
+        // One token over: every token at the long rates, cached input included.
+        // 2,001 × 16 + 270,000 × 0.80 + 1,000 × 60 = 0.032016 + 0.216 + 0.06
+        let over = table.totals(for: record(model: "gpt-6.3-astra", input: 2_001, output: 1_000, cacheRead: 270_000))
+        #expect(abs(over.cost - 0.308016) < 1e-9)
+        // Models without a tier never switch.
+        let opus = table.totals(for: record(model: "claude-opus-5-5", input: 1_000_000))
+        #expect(abs(opus.cost - 4) < 1e-9)
+    }
+
     @Test func unknownModelIsUnpricedNotZero() {
-        let t = table.totals(for: record(model: "gpt-6.1-sol", input: 500, output: 500))
+        let t = table.totals(for: record(model: "codex-auto-review", input: 500, output: 500))
         #expect(t.unpricedTokens == 1000)
         #expect(!t.fullyPriced)
     }

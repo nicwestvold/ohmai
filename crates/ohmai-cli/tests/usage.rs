@@ -76,14 +76,18 @@ fn sanitized_transcripts_match_provider_counts_and_survive_rotation_and_deletion
     assert_eq!(g["codex"]["input"], 5293);
     assert_eq!(g["codex"]["cache_read"], 94848);
     assert_eq!(g["codex"]["reasoning"], 67);
-    assert_eq!(g["codex"]["unpriced_tokens"], 101272);
+    // gpt-6.1-sol: 5,293 input × $2 + 94,848 cached × $0.10 + 1,131 output × $10, per million.
+    assert_eq!(g["codex"]["unpriced_tokens"], 0);
+    assert!((g["codex"]["cost_usd"].as_f64().unwrap() - 0.0313808).abs() < 1e-12);
     assert_eq!(g["pi"]["tokens"], 43002);
     assert_eq!(g["pi"]["cost_usd"], 0.022548);
     let total = &first["total"];
     assert_eq!(total["responses"], 12);
     assert_eq!(total["tokens"], 295933);
-    assert!(total["cost_usd"].is_null());
+    // Every fixture model is priced, so the total is exact, not a lower bound.
+    assert_eq!(total["unpriced_tokens"], 0);
     assert!(total["known_cost_usd"].as_f64().unwrap() > 0.0);
+    assert_eq!(total["cost_usd"], total["known_cost_usd"]);
     let copy = paths[0].with_file_name("copy.jsonl");
     fs::copy(&paths[0], &copy).unwrap();
     assert_eq!(&report(home, SINCE, false)["total"], total);
@@ -103,7 +107,7 @@ fn sanitized_transcripts_match_provider_counts_and_survive_rotation_and_deletion
     assert_eq!(by_model["total"]["responses"], 3);
     let text = cli(home).arg("usage").args(SINCE).output().unwrap();
     let text = String::from_utf8(text.stdout).unwrap();
-    assert!(text.contains("unpriced") && text.contains("lower bound"));
+    assert!(!text.contains("lower bound"));
 }
 
 #[test]
@@ -174,7 +178,11 @@ fn oversized_and_bad_records_are_partial_and_do_not_hide_good_records() {
         let result = report(home, SINCE, true);
         assert_eq!(result["total"]["responses"], 1);
         assert_eq!(result["total"]["unpriced_tokens"], 20);
+        assert!(result["total"]["cost_usd"].is_null());
     }
+    let text = cli(home).arg("usage").args(SINCE).output().unwrap();
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("unpriced") && text.contains("lower bound"));
 }
 
 #[test]
