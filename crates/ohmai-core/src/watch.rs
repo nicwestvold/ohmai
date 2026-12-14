@@ -12,10 +12,26 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-const TICK: Duration = Duration::from_secs(5);
-const RECONCILE: Duration = Duration::from_secs(60);
-const COALESCE: Duration = Duration::from_millis(200);
 const QUEUE: usize = 32;
+
+/// Health check, full reconciliation and notification coalescing intervals.
+/// Only tests shorten them.
+#[derive(Clone, Copy)]
+struct Timing {
+    tick: Duration,
+    reconcile: Duration,
+    coalesce: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            tick: Duration::from_secs(5),
+            reconcile: Duration::from_secs(60),
+            coalesce: Duration::from_millis(200),
+        }
+    }
+}
 
 struct Notifications {
     _watcher: RecommendedWatcher,
@@ -98,10 +114,15 @@ pub struct Watch {
     reconcile: Instant,
     current: Snapshot,
     last_full_scan: SystemTime,
+    timing: Timing,
 }
 
 impl Observer {
-    pub fn watch(mut self) -> Watch {
+    pub fn watch(self) -> Watch {
+        self.watch_with(Timing::default())
+    }
+
+    fn watch_with(mut self, timing: Timing) -> Watch {
         // Register before discovery so a concurrent write cannot fall into a startup gap.
         let (tx, events) = mpsc::sync_channel(QUEUE);
         let notifications = subscribe(&self.sources, tx.clone()).ok();
@@ -138,6 +159,7 @@ impl Observer {
             reconcile: Instant::now(),
             last_full_scan: current.observed_at,
             current,
+            timing,
         }
     }
 }
@@ -163,13 +185,13 @@ impl Watch {
 
     /// Block until a change or a health check. True means replace the consumer's snapshot.
     pub fn wait(&mut self) -> bool {
-        let timeout = TICK.saturating_sub(self.tick.elapsed());
+        let timeout = self.timing.tick.saturating_sub(self.tick.elapsed());
         let mut changed = Vec::new();
         let mut reset = false;
         let mut overflow = false;
         if let Ok(event) = self.events.recv_timeout(timeout) {
             if event.is_some() {
-                std::thread::sleep(COALESCE);
+                std::thread::sleep(self.timing.coalesce);
             }
             changed.extend(
                 std::iter::once(event)
@@ -190,7 +212,7 @@ impl Watch {
             .is_some_and(|listener| listener.take_pending());
         #[cfg(not(target_os = "macos"))]
         let exited = false;
-        let scheduled = self.tick.elapsed() >= TICK;
+        let scheduled = self.tick.elapsed() >= self.timing.tick;
         if scheduled {
             self.tick = Instant::now();
         }
@@ -203,7 +225,7 @@ impl Watch {
             }
         }
         let now = SystemTime::now();
-        let reconcile = self.reconcile.elapsed() >= RECONCILE;
+        let reconcile = self.reconcile.elapsed() >= self.timing.reconcile;
         let mut full = overflow || reconcile || (tick && self.fallback());
         if let Some(n) = &self.notifications {
             reset |= n
@@ -332,5 +354,104 @@ impl Watch {
             listener.track(&self.current, exited);
         }
         updated || reset
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Activity, Liveness};
+    use std::{fs, time::UNIX_EPOCH};
+
+    fn millis(time: SystemTime) -> u128 {
+        time.duration_since(UNIX_EPOCH).unwrap().as_millis()
+    }
+
+    fn write_status(dir: &Path, status: &str, updated: SystemTime) {
+        let pid = std::process::id();
+        let now = millis(SystemTime::now());
+        fs::write(
+            dir.join(format!("{pid}.json")),
+            format!(
+                r#"{{"pid":{pid},"sessionId":"demo","status":"{status}","statusUpdatedAt":{},"startedAt":{now}}}"#,
+                millis(updated)
+            ),
+        )
+        .unwrap();
+    }
+
+    fn activity(watch: &Watch) -> Option<Activity> {
+        let report = watch
+            .current()
+            .reports
+            .iter()
+            .find(|r| r.provider == Provider::Claude)?;
+        let row = report.sessions.first()?;
+        assert_eq!(row.liveness, Liveness::Alive);
+        Some(row.activity)
+    }
+
+    /// The app renews keep-awake claims from `last_full_scan`. Health checks and
+    /// change-driven refreshes must never advance it. Only reconciliation does.
+    #[test]
+    fn only_full_reconciliation_advances_the_process_check_time() {
+        let home = tempfile::tempdir().unwrap();
+        let claude = home.path().join("claude");
+        fs::create_dir(&claude).unwrap();
+        write_status(&claude, "busy", SystemTime::now());
+        let timing = Timing {
+            tick: Duration::from_millis(100),
+            reconcile: Duration::from_millis(1500),
+            coalesce: Duration::from_millis(10),
+        };
+        let started = Instant::now();
+        let mut watch = Observer::new(Sources::Live {
+            claude: claude.clone(),
+            codex: home.path().join("codex"),
+            pi: home.path().join("pi"),
+        })
+        .watch_with(timing);
+        if watch.fallback() {
+            // Without native notifications every tick is a full scan by design.
+            return;
+        }
+        let first = watch.last_full_scan();
+        assert_eq!(activity(&watch), Some(Activity::Working));
+
+        // Status changes and health ticks well inside the reconciliation interval.
+        let mut saw_change = false;
+        let mut waiting = false;
+        while started.elapsed() < Duration::from_millis(900) {
+            waiting = !waiting;
+            write_status(
+                &claude,
+                if waiting { "waiting" } else { "busy" },
+                SystemTime::now(),
+            );
+            let deadline = Instant::now() + Duration::from_millis(250);
+            while Instant::now() < deadline && started.elapsed() < Duration::from_millis(900) {
+                watch.wait();
+                assert_eq!(
+                    watch.last_full_scan(),
+                    first,
+                    "a partial pass advanced the check"
+                );
+            }
+            let expected = if waiting {
+                Activity::Waiting
+            } else {
+                Activity::Working
+            };
+            saw_change |= activity(&watch) == Some(expected);
+        }
+        assert!(saw_change, "change-driven refresh never ran");
+
+        while started.elapsed() < timing.reconcile + Duration::from_millis(500) {
+            watch.wait();
+        }
+        assert!(
+            watch.last_full_scan() > first,
+            "reconciliation did not advance the check"
+        );
     }
 }

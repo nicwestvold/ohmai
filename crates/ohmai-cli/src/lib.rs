@@ -175,6 +175,12 @@ fn has_active_sessions(snapshot: &Snapshot) -> bool {
     })
 }
 
+/// The app renews keep-awake claims only from a completed process check. A
+/// replacement snapshot carries the new check time while a claim could exist.
+fn renews(app: bool, before: SystemTime, after: SystemTime, snapshot: &Snapshot) -> bool {
+    app && after != before && has_active_sessions(snapshot)
+}
+
 /// Sequence numbers are scoped to a single child process. Each update replaces
 /// the full snapshot, including removals and provider coverage changes.
 pub fn watch(
@@ -253,11 +259,8 @@ pub fn watch(
         let last = Instant::now();
         loop {
             let checked = stream.last_full_scan();
-            if stream.wait()
-                || (app
-                    && stream.last_full_scan() != checked
-                    && has_active_sessions(stream.current()))
-            {
+            let changed = stream.wait();
+            if changed || renews(app, checked, stream.last_full_scan(), stream.current()) {
                 event = "update";
                 break;
             }
@@ -332,5 +335,61 @@ mod tests {
         snapshot.reports[0].sessions.reverse();
         assert_eq!(render(&snapshot, true).unwrap(), data);
         assert_eq!(render(&snapshot, false).unwrap(), text);
+    }
+    #[test]
+    fn renews_only_after_a_new_check_with_a_live_active_session() {
+        let before = UNIX_EPOCH + Duration::from_secs(60);
+        let after = before + Duration::from_secs(60);
+        let snapshot = |coverage, activity, turn, liveness| Snapshot {
+            mode: Mode::Live,
+            observed_at: after,
+            reports: vec![Report {
+                provider: Provider::Claude,
+                coverage,
+                sessions: vec![Session {
+                    liveness,
+                    ..session("a", activity, turn)
+                }],
+            }],
+        };
+        let active = snapshot(
+            Coverage::Complete,
+            Activity::Working,
+            Turn::Unknown,
+            Liveness::Alive,
+        );
+        assert!(renews(true, before, after, &active));
+        // Standalone watch stays change-driven, and no new check means no renewal.
+        assert!(!renews(false, before, after, &active));
+        assert!(!renews(true, after, after, &active));
+        for quiet in [
+            snapshot(
+                Coverage::Complete,
+                Activity::Idle,
+                Turn::Completed,
+                Liveness::Alive,
+            ),
+            snapshot(
+                Coverage::Complete,
+                Activity::Working,
+                Turn::Unknown,
+                Liveness::Unknown,
+            ),
+            snapshot(
+                Coverage::Partial,
+                Activity::Waiting,
+                Turn::Unknown,
+                Liveness::Alive,
+            ),
+        ] {
+            assert!(!renews(true, before, after, &quiet));
+        }
+        let open = snapshot(
+            Coverage::Complete,
+            Activity::Unknown,
+            Turn::Open,
+            Liveness::Alive,
+        );
+        assert!(renews(true, before, after, &open));
     }
 }
