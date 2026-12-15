@@ -28,6 +28,10 @@ fn boundary(file: &mut File, len: u64, remaining: &mut u64) -> Option<u64> {
     Some(KEY.hash_one(&bytes[..count]))
 }
 
+/// Tail windows to try, smallest first. A turn that has written more than a window since it
+/// started leaves no lifecycle event in it, so a wider one is read before giving up.
+const WINDOWS: [u64; 3] = [TAIL, 4 * TAIL, 16 * TAIL];
+
 fn sample(file: &mut File, len: u64, remaining: &mut u64) -> Option<Rollout> {
     file.rewind().ok()?;
     let mut header = Vec::new();
@@ -38,10 +42,33 @@ fn sample(file: &mut File, len: u64, remaining: &mut u64) -> Option<Rollout> {
     if count == 0 || !header.ends_with(b"\n") {
         return None;
     }
+    let mut best = None;
+    for window in WINDOWS {
+        // A wider window that can't be read (budget, a damaged middle) keeps the narrower one.
+        let Some(state) = sample_window(file, len, &header, count, window, remaining) else {
+            break;
+        };
+        let settled = state.turn.is_some() || !state.sampled || state.offset == 0;
+        best = Some(state);
+        if settled {
+            break;
+        }
+    }
+    best
+}
+
+fn sample_window(
+    file: &mut File,
+    len: u64,
+    header: &[u8],
+    count: u64,
+    window: u64,
+    remaining: &mut u64,
+) -> Option<Rollout> {
     let mut state = Rollout::default();
-    state.feed(header.as_slice())?;
+    state.feed(header)?;
     state.metadata.as_ref()?;
-    let start = len.saturating_sub(TAIL);
+    let start = len.saturating_sub(window);
     if start > count {
         // Seek one byte before the window so an exactly aligned line survives.
         file.seek(SeekFrom::Start(start - 1)).ok()?;
@@ -152,6 +179,35 @@ mod tests {
         let report = Reader::default().discover(dir.path(), SystemTime::now());
         assert_eq!(report.coverage, Coverage::Complete);
         assert_eq!(report.sessions[0].turn, Turn::Completed);
+    }
+
+    #[test]
+    fn a_long_turn_is_found_past_the_first_window() {
+        // One turn wrote more than the first tail window since it started.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout-test.jsonl");
+        let mut file = File::create(&path).unwrap();
+        let filler = format!(
+            "{{\"type\":\"response_item\",\"payload\":{{\"n\":\"{}\"}}}}\n",
+            "x".repeat(1000)
+        );
+        let fill = |file: &mut File, bytes: u64| {
+            for _ in 0..(bytes as usize / filler.len()) {
+                file.write_all(filler.as_bytes()).unwrap();
+            }
+        };
+        // Earlier history, then a turn that has written two windows' worth since it started.
+        write!(file, "{META}").unwrap();
+        fill(&mut file, 6 * TAIL);
+        file.write_all(START.as_bytes()).unwrap();
+        fill(&mut file, 2 * TAIL);
+        let mut budget = BYTE_BUDGET;
+        let (_, state) = update(&path, None, &mut budget).unwrap();
+        assert!(state.sampled);
+        assert_eq!(state.turn, Some(Turn::Open));
+        let report = Reader::default().discover(dir.path(), SystemTime::now());
+        assert_eq!(report.coverage, Coverage::Complete);
+        assert_eq!(report.sessions[0].turn, Turn::Open);
     }
 
     #[test]
