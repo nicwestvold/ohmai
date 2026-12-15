@@ -171,6 +171,15 @@ struct SessionRegistryTests {
         #expect(registry.rows.count == 3)
     }
 
+    @Test func aBackgroundSessionKeepsItsLatestFlag() {
+        var registry = SessionRegistry()
+        let k = key("bg")
+        registry.observe(SessionObservation(key: k, observed: .working, at: t0, background: true), now: t0)
+        #expect(registry.rowsByKey[k]?.background == true)
+        registry.apply(ActivityEvent(session: k, activity: .idle, at: t0.plus(minutes: 1)), now: t0.plus(minutes: 1))
+        #expect(registry.rowsByKey[k]?.background == false)
+    }
+
     @Test func goneReasonsFromTheAdapters() {
         var registry = SessionRegistry()
         for id in ["q", "f", "u", "n"] { registry.observe(seen(.working, id, at: t0, evidence: t0), now: t0) }

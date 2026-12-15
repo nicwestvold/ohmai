@@ -79,6 +79,17 @@ struct ClaudeSessionFileTests {
         #expect(file.pid == fixturePid)
     }
 
+    /// `claude --bg` (2.1.346+) records `"kind": "bg"`: no terminal shows the session.
+    @Test func aBackgroundSessionIsMarked() throws {
+        let background = try #require(ClaudeSessionFile.parse(fixture("background", version: "claude-2.1.346")))
+        #expect(background.background)
+        #expect(background.status == .busy)
+        #expect(background.record.background)
+        let interactive = try #require(ClaudeSessionFile.parse(fixture("shell", version: "claude-2.1.347")))
+        #expect(!interactive.background)
+        #expect(try ClaudeSessionFile.parse(fixture("busy"))?.background == false)
+    }
+
     @Test func aPidMustBeAPositiveWholeNumber() throws {
         let invalid: [Any] = [4242.5, true, "4242", -1, 0, 4_294_967_296.0, 1e300]
         for pid in invalid {

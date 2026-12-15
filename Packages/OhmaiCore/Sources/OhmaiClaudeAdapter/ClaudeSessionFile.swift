@@ -24,6 +24,8 @@ public struct ClaudeSessionFile: Sendable, Equatable {
     public let processStart: Date?
     /// When `status` last changed (`statusUpdatedAt`, epoch ms).
     public let statusUpdatedAt: Date?
+    /// Run by Claude's background daemon (`claude --bg`, `"kind": "bg"`), with no terminal of its own.
+    public var background = false
 
     /// Largest file we'll read. Real ones are well under 1 KB.
     public static let maxSize = 64 * 1024
@@ -53,7 +55,8 @@ public struct ClaudeSessionFile: Sendable, Equatable {
             status: status,
             startedAt: (json["startedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) },
             processStart: (json["procStart"] as? String).flatMap(parseProcStart),
-            statusUpdatedAt: (json["statusUpdatedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+            statusUpdatedAt: (json["statusUpdatedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) },
+            background: json["kind"] as? String == "bg"
         )
     }
 
@@ -83,6 +86,7 @@ extension ClaudeSessionFile {
         }
         return StatusRecord(
             agent: .claude, pid: pid, sessionId: sessionId, cwd: cwd, status: mapped,
-            startedAt: startedAt, processStart: processStart, statusUpdatedAt: statusUpdatedAt)
+            startedAt: startedAt, processStart: processStart, statusUpdatedAt: statusUpdatedAt,
+            background: background)
     }
 }

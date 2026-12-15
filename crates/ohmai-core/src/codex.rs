@@ -211,6 +211,7 @@ impl Rollout {
         Some(Session {
             id: meta.id.clone(),
             cwd: meta.cwd.clone(),
+            background: false,
             pid: None,
             activity: if finished && held == Some(true) {
                 Activity::Idle

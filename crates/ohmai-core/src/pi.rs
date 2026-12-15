@@ -48,6 +48,7 @@ fn read(file: File) -> Option<Record> {
             id,
             pid: Some(s.pid),
             cwd: s.cwd,
+            background: false,
             activity,
             activity_since,
             liveness: Liveness::Unknown,

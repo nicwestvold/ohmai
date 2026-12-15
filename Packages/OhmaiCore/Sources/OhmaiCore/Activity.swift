@@ -62,11 +62,14 @@ public struct ActivityEvent: Sendable, Equatable {
     public let since: Date?
     /// Only for `gone`, when the adapter knows why.
     public let reason: GoneReason?
+    /// Runs with no terminal of its own. Display only: leases ignore it.
+    public let background: Bool
 
     public init(
         session: SessionKey, activity: Activity, at: Date, project: String? = nil, since: Date? = nil,
-        reason: GoneReason? = nil
+        reason: GoneReason? = nil, background: Bool = false
     ) {
+        self.background = background
         self.session = session
         self.activity = activity
         self.at = at

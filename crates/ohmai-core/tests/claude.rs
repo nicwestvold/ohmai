@@ -20,6 +20,24 @@ fn a_running_command_is_working() {
 }
 
 #[test]
+fn a_session_run_by_the_background_daemon_is_marked() {
+    // `claude --bg` (2.1.346+) records `"kind": "bg"`; interactive sessions say `interactive`.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures");
+    let dir = tempdir().unwrap();
+    for (fixture, background) in [
+        ("claude-2.1.346/sessions/background.json", true),
+        ("claude-2.1.347/sessions/shell.json", false),
+        ("claude-2.1.325/sessions/busy.json", false),
+    ] {
+        fs::copy(root.join(fixture), dir.path().join("4242.json")).unwrap();
+        let report = claude::scan(dir.path());
+        assert_eq!(report.sessions[0].background, background, "{fixture}");
+        assert_eq!(report.sessions[0].activity, Activity::Working, "{fixture}");
+    }
+}
+
+#[test]
 fn status_fixtures_are_independent_observations() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/sessions",

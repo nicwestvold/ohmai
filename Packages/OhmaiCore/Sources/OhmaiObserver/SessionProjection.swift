@@ -182,6 +182,7 @@ private extension WatchSnapshot.Session {
         default: return .unconfirm(key)
         }
         return .observe(SessionObservation(
-            key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd))
+            key: key, observed: observed, at: now, since: start, evidence: evidence, project: cwd,
+            background: background ?? false))
     }
 }

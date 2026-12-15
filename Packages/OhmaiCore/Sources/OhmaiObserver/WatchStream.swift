@@ -21,6 +21,7 @@ public struct WatchSnapshot: Decodable, Sendable {
         let turn: String
         let liveness: String
         var cwd: String?
+        var background: Bool?
         var activity_since_ms: Int64?
         var last_evidence_at_ms: Int64?
     }

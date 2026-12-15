@@ -49,6 +49,8 @@ pub struct Session {
     pub id: String,
     pub pid: Option<u32>,
     pub cwd: Option<PathBuf>,
+    /// Runs with no terminal of its own (Claude's `claude --bg`), so nothing shows it.
+    pub background: bool,
     pub activity: Activity,
     pub liveness: Liveness,
     pub turn: Turn,

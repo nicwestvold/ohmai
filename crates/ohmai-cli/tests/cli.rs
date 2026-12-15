@@ -256,7 +256,7 @@ fn pi_replay_is_isolated_and_live_reports_have_stable_order() {
             {"provider":"pi","coverage":"complete","sessions":[{
                 "id":"pid-123","pid":123,"activity":"waiting","activity_since_ms":null,
                 "last_evidence_at_ms":null,"turn":"unknown","liveness":"unknown",
-                "freshness":"unknown","cwd":null
+                "freshness":"unknown","cwd":null,"background":false
             }]}
         ])
     );

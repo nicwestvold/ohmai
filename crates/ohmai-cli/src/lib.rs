@@ -99,7 +99,7 @@ fn machine(snapshot: &Snapshot) -> Result<serde_json::Value, String> {
                 .map(|p| p.to_str().ok_or("Invalid UTF-8 in project path"))
                 .transpose()?;
             sessions.push(json!({
-                "id": row.id, "pid": row.pid, "cwd": cwd,
+                "id": row.id, "pid": row.pid, "cwd": cwd, "background": row.background,
                 "activity": activity(row.activity), "turn": turn(row.turn), "liveness": liveness(row.liveness), "freshness": freshness(row.freshness(snapshot.observed_at)),
                 "activity_since_ms": row.activity_since.map(millis),
                 "last_evidence_at_ms": row.last_evidence_at.map(millis),
@@ -285,6 +285,7 @@ mod tests {
             activity,
             turn,
             cwd: Some("/same/project".into()),
+            background: false,
             liveness: Liveness::Unknown,
             activity_since: None,
             last_evidence_at: Some(UNIX_EPOCH),

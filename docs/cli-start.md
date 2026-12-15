@@ -102,6 +102,7 @@ Reports sort by provider name, then sessions by full ID and numeric PID within a
 | Session field | Interpretation |
 |---|---|
 | `id`, `cwd`, `pid` | Provider session ID, optional project path and optional process ID |
+| `background` | True for a session with no terminal of its own, run by the agent's background daemon (Claude's `claude --bg`, `"kind": "bg"`). False otherwise, including when unknown. Added within v1. |
 | `activity` | `working`, `waiting`, `idle` or `unknown` |
 | `turn` | `open`, `completed`, `interrupted` or `unknown` |
 | `liveness` | `alive`, `unknown` or `exited`. Live discovery omits confirmed exited status-file processes. |
@@ -121,7 +122,7 @@ JSON v1 carries `mode` (live or replay), `observed_at_ms` and a list of provider
     "provider": "claude",
     "coverage": "complete",
     "sessions": [{
-      "id": "demo-1", "pid": 4242, "cwd": "/demo",
+      "id": "demo-1", "pid": 4242, "cwd": "/demo", "background": false,
       "activity": "waiting", "liveness": "unknown", "turn": "unknown",
       "freshness": "recent", "activity_since_ms": 1794702374093,
       "last_evidence_at_ms": 1794702374093

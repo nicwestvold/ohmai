@@ -20,6 +20,8 @@ struct Status {
     updated_at: Option<u64>,
     started_at: Option<u64>,
     proc_start: Option<String>,
+    /// `interactive`, or `bg` for a session run by Claude's background daemon (2.1.346+).
+    kind: Option<String>,
 }
 
 pub fn scan(root: &Path) -> Report {
@@ -53,6 +55,7 @@ fn session(record: Status) -> Session {
         id: record.session_id,
         pid: record.pid,
         cwd: record.cwd,
+        background: record.kind.as_deref() == Some("bg"),
         activity,
         activity_since,
         last_evidence_at: record.updated_at.and_then(timestamp).max(activity_since),

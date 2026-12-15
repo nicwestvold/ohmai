@@ -118,7 +118,8 @@ struct MenuContent: View {
     /// Clicking a Claude or pi row brings its terminal app forward and closes the menu.
     private func focusAction(for row: SessionRow) -> (() -> Void)? {
         if case .ended = row.condition { return nil }
-        guard TerminalFocus.canFocus(row.key) else { return nil }
+        // A background session has no terminal to bring forward.
+        guard !row.background, TerminalFocus.canFocus(row.key) else { return nil }
         let key = row.key
         return {
             Task { @MainActor in
@@ -190,7 +191,7 @@ private struct SessionRowView: View {
                     .fontWeight(.medium)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(row.key.agent.displayName)
+                Text(row.background ? "\(row.key.agent.displayName) · background" : row.key.agent.displayName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

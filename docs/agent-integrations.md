@@ -437,6 +437,12 @@ What this means for ohmai:
 - ohmai treats `shell` as working. The quiet limit still applies, from transcript modification times, so a long command that writes nothing stops keeping the Mac awake after it.
 - 2.1.347 also adds `sessionSince` after `/clear`. ohmai doesn't read it.
 
+### Claude Code 2.1.346+: background sessions (2026-12-15)
+
+- `claude --bg` starts a session under Claude's own background daemon. Its status file says `"kind": "bg"` (an interactive one says `"interactive"`) and adds `jobId` and `unwatched` (true while no `claude attach` shows it). Seen on a real 2.1.346 session, fields only.
+- The process tree: the session runs on a pty of its own, under a daemon `claude` process whose parent is launchd. No terminal app is anywhere above it, even if it was started from one.
+- ohmai reads `kind` only: the menu labels the row "Claude Code · background" and doesn't make it clickable. It still counts as working or waiting, and still keeps the Mac awake while working. A missing or other `kind` is an ordinary session. ohmai doesn't read `jobId` or `unwatched`.
+
 ## Session identity across resume, clear and fork (2026-12-14)
 
 What ohmai keys a session on, and what survives when the user switches conversations. A row in the menu is keyed by agent, conversation id and, for Claude and pi, the pid.

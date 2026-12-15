@@ -25,11 +25,15 @@ public struct StatusRecord: Sendable, Equatable {
     public let statusUpdatedAt: Date?
     /// The session's transcript, when the record names it.
     public let transcriptPath: String?
+    /// Runs with no terminal of its own, under the agent's background daemon.
+    public let background: Bool
 
     public init(
         agent: Agent, pid: Int32, sessionId: String, cwd: String?, status: Status,
-        startedAt: Date? = nil, processStart: Date? = nil, statusUpdatedAt: Date? = nil, transcriptPath: String? = nil
+        startedAt: Date? = nil, processStart: Date? = nil, statusUpdatedAt: Date? = nil, transcriptPath: String? = nil,
+        background: Bool = false
     ) {
+        self.background = background
         self.agent = agent
         self.pid = pid
         self.sessionId = sessionId
@@ -97,6 +101,7 @@ public struct StatusRecordScanner: Sendable {
         var result = Result()
         var projects: [SessionKey: String] = [:]
         var since: [SessionKey: Date] = [:]
+        var background: Set<SessionKey> = []
         var unrecognized = Set<SessionKey>()
 
         for record in records {
@@ -130,11 +135,14 @@ public struct StatusRecordScanner: Sendable {
             if let existing = result.live[key], Self.rank(existing) >= Self.rank(activity) { continue }
             result.live[key] = activity
             projects[key] = record.cwd
+            if record.background { background.insert(key) }
             since[key] = record.statusUpdatedAt
         }
 
         for (key, activity) in result.live.sorted(by: { $0.key.sessionId < $1.key.sessionId }) {
-            result.events.append(ActivityEvent(session: key, activity: activity, at: now, project: projects[key], since: since[key]))
+            result.events.append(ActivityEvent(
+                session: key, activity: activity, at: now, project: projects[key], since: since[key],
+                background: background.contains(key)))
         }
         for key in previous.keys.sorted(by: { $0.sessionId < $1.sessionId }) where result.live[key] == nil {
             // An unreadable file can leave a process running: release its lease, but don't
