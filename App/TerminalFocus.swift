@@ -11,7 +11,8 @@ private let log = Logger(subsystem: "com.westvold.ohmai", category: "focus")
 enum TerminalFocus {
     /// Background servers that run shells for an app with another bundle ID.
     /// Rex runs its terminals under "Rex Server", in Rex's support folder.
-    private static let appForServer = ["com.superlogical.rex.server": "com.superlogical.rex"]
+    private static let rexServer = "com.superlogical.rex.server"
+    private static let appForServer = [rexServer: "com.superlogical.rex"]
 
     /// Claude and pi record the pid of the process in the terminal. Codex's recorded
     /// process is its background app-server, whose parent says nothing about the session.
@@ -53,7 +54,26 @@ enum TerminalFocus {
                 return nil
             }
         }
+        showInRex(pid, in: table)
         return TerminalHost.find(for: pid, in: table, resolve: appPid(for:))
+    }
+
+    /// In Rex, switches the app to the session's block. Only works with Rex's Remote Control
+    /// on; otherwise Rex just comes forward on whatever it showed.
+    private static func showInRex(_ pid: Int32, in table: some ProcessTable) {
+        let chain = TerminalHost.ancestors(of: pid, in: table)
+        guard let server = chain.first(where: { $0.name == "rex" && bundleIdentifier(of: $0.pid) == rexServer }),
+              let runner = RexProcess(server: server.pid) else { return }
+        let rex = Rex(runner: runner)
+        guard let place = rex.place(containing: chain.map(\.pid)), let client = rex.appClient() else {
+            log.info("Rex: couldn't find the session's block")
+            return
+        }
+        if rex.show(place, on: client) {
+            log.info("Rex: showed the session's block")
+        } else {
+            log.info("Rex: the app didn't switch (Remote Control is off in Rex's settings, or the action failed)")
+        }
     }
 
     private static func appPid(for pid: Int32) -> Int32? {

@@ -56,7 +56,7 @@ public enum TerminalHost {
     }
 
     /// The process and its parents, nearest first, stopping before launchd.
-    static func ancestors(of pid: Int32, in table: some ProcessTable) -> [ProcessEntry] {
+    public static func ancestors(of pid: Int32, in table: some ProcessTable) -> [ProcessEntry] {
         var chain: [ProcessEntry] = []
         var seen = Set<Int32>()
         var current = pid
