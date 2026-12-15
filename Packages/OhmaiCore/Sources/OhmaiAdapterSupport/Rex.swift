@@ -31,16 +31,44 @@ public struct Rex: Sendable {
         self.runner = runner
     }
 
+    /// Most blocks a lookup checks: a guard against a runaway reply, far above real use.
+    static let maxBlocks = 128
+
     /// The block whose terminal's first process is one of `chain`: the session's process
-    /// and its parents, nearest first.
-    public func place(containing chain: [Int32]) -> RexPlace? {
+    /// and its parents, nearest first. `hint`, where the session was last time, is checked
+    /// first with a single call; otherwise every block is checked, in parallel.
+    public func place(containing chain: [Int32], hint: RexPlace? = nil) -> RexPlace? {
         let wanted = Set(chain)
-        for session in sessions() {
-            for (block, window) in blocks(in: session) where wanted.contains(firstProcess(of: block, in: session) ?? -1) {
-                return RexPlace(session: session, window: window, block: block)
-            }
+        if let hint, [hint.session, hint.window, hint.block].allSatisfy(Self.isID),
+           let pid = firstProcess(of: hint.block, in: hint.session), wanted.contains(pid) {
+            return hint
         }
-        return nil
+        let sessions = sessions()
+        let candidates = Self.parallel(sessions) { session in
+            blocks(in: session).map { RexPlace(session: session, window: $0.1, block: $0.0) }
+        }.flatMap { $0 ?? [] }.prefix(Self.maxBlocks)
+        let pids = Self.parallel(Array(candidates)) { firstProcess(of: $0.block, in: $0.session) }
+        return zip(candidates, pids).first { wanted.contains($0.1 ?? -1) }?.0
+    }
+
+    /// The session's block and the app's connection, looked up at the same time.
+    public func locate(containing chain: [Int32], hint: RexPlace? = nil) -> (place: RexPlace?, client: String?) {
+        let client = Results<String>(count: 1)
+        let group = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: group) { client.set(0, appClient()) }
+        let place = place(containing: chain, hint: hint)
+        group.wait()
+        return (place, client.values[0])
+    }
+
+    /// Runs `work` for each item at once, keeping the order. Each call is a short `rex` run.
+    static func parallel<T: Sendable, R: Sendable>(_ items: [T], _ work: @Sendable (T) -> R?) -> [R?] {
+        guard items.count > 1 else { return items.map(work) }
+        let results = Results<R>(count: items.count)
+        DispatchQueue.concurrentPerform(iterations: items.count) { index in
+            results.set(index, work(items[index]))
+        }
+        return results.values
     }
 
     /// The Rex app's connection to the server.
@@ -110,6 +138,26 @@ public struct Rex: Sendable {
     static func isID(_ id: String) -> Bool {
         !id.isEmpty && id.count <= 128 && id.first != "-"
             && id.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_:.".unicodeScalars.contains($0)) }
+    }
+}
+
+/// Results filled in from several threads.
+final class Results<R: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [R?]
+
+    init(count: Int) { storage = Array(repeating: nil, count: count) }
+
+    func set(_ index: Int, _ value: R?) {
+        lock.lock()
+        storage[index] = value
+        lock.unlock()
+    }
+
+    var values: [R?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
     }
 }
 

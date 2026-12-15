@@ -2,13 +2,18 @@ import Foundation
 import Testing
 @testable import OhmaiAdapterSupport
 
+/// Called from several threads at once by the parallel lookup.
 private final class FakeRex: RexRunning, @unchecked Sendable {
-    var replies: [String: String]
-    private(set) var calls: [[String]] = []
+    private let lock = NSLock()
+    private let replies: [String: String]
+    private var recorded: [[String]] = []
     init(_ replies: [String: String]) { self.replies = replies }
+    var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return recorded }
     /// Replies are keyed by the arguments before `--autostart=false`, joined by spaces.
     func run(_ arguments: [String]) -> String? {
-        calls.append(arguments)
+        lock.lock()
+        defer { lock.unlock() }
+        recorded.append(arguments)
         return replies[arguments.dropLast().joined(separator: " ")]
     }
 }
@@ -31,6 +36,27 @@ struct RexTests {
         // claude 302 → zsh 301 → login 300, the process block b3's terminal started.
         #expect(rex.place(containing: [302, 301, 300, 1]) == RexPlace(session: "s2", window: "w3", block: "b3"))
         #expect(rex.place(containing: [999]) == nil)
+    }
+
+    @Test func aRememberedBlockIsCheckedWithOneCall() {
+        let fake = FakeRex(world)
+        let hint = RexPlace(session: "s2", window: "w3", block: "b3")
+        #expect(Rex(runner: fake).place(containing: [302, 301, 300], hint: hint) == hint)
+        #expect(fake.calls.count == 1)
+    }
+
+    @Test func aStaleGuessFallsBackToTheFullSearch() {
+        let fake = FakeRex(world)
+        // The session moved: the remembered block now runs something else.
+        let stale = RexPlace(session: "s1", window: "w1", block: "b1")
+        #expect(Rex(runner: fake).place(containing: [302, 301, 300], hint: stale)
+            == RexPlace(session: "s2", window: "w3", block: "b3"))
+    }
+
+    @Test func locateFindsTheBlockAndTheAppTogether() {
+        let found = Rex(runner: FakeRex(world)).locate(containing: [300])
+        #expect(found.place == RexPlace(session: "s2", window: "w3", block: "b3"))
+        #expect(found.client == "app1")
     }
 
     @Test func neverStartsARexServer() {

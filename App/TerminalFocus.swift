@@ -12,6 +12,8 @@ enum TerminalFocus {
     /// Background servers that run shells for an app with another bundle ID.
     /// Rex runs its terminals under "Rex Server", in Rex's support folder.
     private static let rexServer = "com.superlogical.rex.server"
+    /// Where each clicked session was found in Rex, so the next click checks one block first.
+    private static let rexPlaces = RexPlaces()
     private static let appForServer = [rexServer: "com.superlogical.rex"]
 
     /// Claude and pi record the pid of the process in the terminal. Codex's recorded
@@ -65,10 +67,12 @@ enum TerminalFocus {
         guard let server = chain.first(where: { $0.name == "rex" && bundleIdentifier(of: $0.pid) == rexServer }),
               let runner = RexProcess(server: server.pid) else { return }
         let rex = Rex(runner: runner)
-        guard let place = rex.place(containing: chain.map(\.pid)), let client = rex.appClient() else {
+        let found = rex.locate(containing: chain.map(\.pid), hint: rexPlaces.place(for: pid))
+        guard let place = found.place, let client = found.client else {
             log.info("Rex: couldn't find the session's block")
             return
         }
+        rexPlaces.remember(place, for: pid)
         if rex.show(place, on: client) {
             log.info("Rex: showed the session's block")
         } else {
@@ -98,5 +102,26 @@ enum TerminalFocus {
             url.deleteLastPathComponent()
         }
         return Bundle(url: url)?.bundleIdentifier
+    }
+}
+
+/// The Rex block each clicked session was last found in, by the session's pid. A guess the
+/// next click verifies, never trusted on its own. Bounded, and gone when ohmai quits.
+private final class RexPlaces: @unchecked Sendable {
+    private static let limit = 64
+    private let lock = NSLock()
+    private var places: [Int32: RexPlace] = [:]
+
+    func place(for pid: Int32) -> RexPlace? {
+        lock.lock()
+        defer { lock.unlock() }
+        return places[pid]
+    }
+
+    func remember(_ place: RexPlace, for pid: Int32) {
+        lock.lock()
+        defer { lock.unlock() }
+        if places[pid] == nil, places.count >= Self.limit { places.removeAll() }
+        places[pid] = place
     }
 }
