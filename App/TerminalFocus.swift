@@ -16,20 +16,24 @@ enum TerminalFocus {
     private static let rexPlaces = RexPlaces()
     private static let appForServer = [rexServer: "com.superlogical.rex"]
 
-    /// Claude and pi record the pid of the process in the terminal. Codex's recorded
-    /// process is its background app-server, whose parent says nothing about the session.
-    static func canFocus(_ key: SessionKey) -> Bool {
-        key.pid > 0 && key.agent != .codex
+    /// Claude and pi record the pid of the process in the terminal. Codex records none: its
+    /// rollouts are written by a background app-server, so its terminal `codex` process is
+    /// found when clicked.
+    static func canFocus(_ row: SessionRow) -> Bool {
+        row.key.agent == .codex ? !row.key.sessionId.isEmpty : row.key.pid > 0
     }
 
     /// Activates the session's terminal app. False when none was found (the process is
-    /// gone, or it runs in tmux with no client attached).
+    /// gone, it runs in tmux with no client attached, or no terminal Codex matches).
     @MainActor
-    static func focus(_ key: SessionKey) async -> Bool {
-        guard canFocus(key) else { return false }
-        let pid = key.pid
-        // tmux runs as a child process: keep it off the main thread.
-        guard let appPid = await Task.detached(operation: { locate(pid) }).value,
+    static func focus(_ row: SessionRow) async -> Bool {
+        guard canFocus(row) else { return false }
+        let key = row.key, project = row.project
+        // Reading processes and running tmux or Rex: keep it off the main thread.
+        guard let appPid = await Task.detached(operation: { () -> Int32? in
+                  guard let pid = terminalProcess(key, project: project) else { return nil }
+                  return locate(pid)
+              }).value,
               let app = NSRunningApplication(processIdentifier: appPid) else {
             log.info("No terminal app found for a \(key.agent.rawValue, privacy: .public) session")
             return false
@@ -38,6 +42,16 @@ enum TerminalFocus {
         let activated = app.activate()
         log.info("Brought \(app.bundleIdentifier ?? "an app", privacy: .public) forward: \(activated, privacy: .public)")
         return activated
+    }
+
+    /// The process in the session's terminal: the recorded one, or for Codex the terminal
+    /// `codex` showing the thread.
+    private static func terminalProcess(_ key: SessionKey, project: String?) -> Int32? {
+        guard key.agent == .codex else { return key.pid }
+        let clients = CodexTerminal.clients(in: DarwinProcessTable())
+        let pid = CodexTerminal.find(thread: key.sessionId, project: project, among: clients)
+        if pid == nil { log.info("No single terminal Codex matched the session (\(clients.count, privacy: .public) running)") }
+        return pid
     }
 
     /// The pid of the app to activate, after switching tmux to the pane when it's in one.
