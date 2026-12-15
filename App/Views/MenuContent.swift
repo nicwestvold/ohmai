@@ -102,7 +102,7 @@ struct MenuContent: View {
         return TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(rows.prefix(Self.maxRows), id: \.key) { row in
-                    SessionRowView(row: row, now: context.date)
+                    SessionRowView(row: row, now: context.date, onSelect: focusAction(for: row))
                 }
                 if rows.count > Self.maxRows {
                     Text("and \(rows.count - Self.maxRows) more")
@@ -112,6 +112,15 @@ struct MenuContent: View {
                         .padding(.top, 2)
                 }
             }
+        }
+    }
+
+    /// Clicking a Claude or pi row brings its terminal app forward and closes the menu.
+    private func focusAction(for row: SessionRow) -> (() -> Void)? {
+        if case .ended = row.condition { return nil }
+        guard TerminalFocus.canFocus(row.key) else { return nil }
+        return {
+            if TerminalFocus.focus(row.key) { dismiss() } else { NSSound.beep() }
         }
     }
 
@@ -154,8 +163,21 @@ struct MenuContent: View {
 private struct SessionRowView: View {
     let row: SessionRow
     let now: Date
+    /// Set when the row can bring its terminal forward.
+    let onSelect: (() -> Void)?
+    @State private var hovering = false
 
     var body: some View {
+        if let onSelect {
+            Button(action: onSelect) { content }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         HStack(alignment: .center, spacing: 10) {
             Circle()
                 .fill(row.key.agent.color)
@@ -179,7 +201,11 @@ private struct SessionRowView: View {
             if row.needsUser {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.waiting.opacity(0.12))
             }
+            if hovering {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.08))
+            }
         }
+        .contentShape(Rectangle())
         .help(help)
     }
 
