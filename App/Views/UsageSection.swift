@@ -204,6 +204,13 @@ private struct AgentMeter: View {
                     mark: partial ? nil : value(row.lastMonthSameDays),
                     tint: row.agent?.color ?? .accentColor)
             }
+            // Visible, not just on hover: these tokens are in the dollar figure at $0.
+            if row.thisMonth.noPublishedPriceTokens > 0 {
+                Text("Includes \(Format.tokens(row.thisMonth.noPublishedPriceTokens)) tokens with no published price, at $0")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
         }
         .contentShape(Rectangle())
         .help(details)
