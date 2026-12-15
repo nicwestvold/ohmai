@@ -15,7 +15,7 @@ Verified 2026-11-14, builds 5 → 6 → 7:
 
 ## Version numbers
 
-- `CFBundleShortVersionString` = marketing version (`MARKETING_VERSION`, currently `0.2.0`). While it's 0.x: raise the minor version (0.2.0 → 0.3.0) for a release that adds something a person would notice, and the patch version (0.2.0 → 0.2.1) for a release that only fixes things. Decide it when the release is cut, from what changed since the last one. 0.1.0 covered builds 1–19; 0.2.0 starts with build 20. The Rust workspace (`ohmai` CLI and observer) carries the same version.
+- `CFBundleShortVersionString` = marketing version (`MARKETING_VERSION`, currently `0.3.0`). While it's 0.x: raise the minor version (0.2.0 → 0.3.0) for a release that adds something a person would notice, and the patch version (0.2.0 → 0.2.1) for a release that only fixes things. Decide it when the release is cut, from what changed since the last one. 0.1.0 covered builds 1–19; 0.2.0 is build 20; 0.3.0 starts with build 21. The Rust workspace (`ohmai` CLI and observer) carries the same version.
 - `CFBundleVersion` = a monotonically increasing build number (`CURRENT_PROJECT_VERSION`). Never reuse or decrease it: the helper's stale-binary check and the release script both rely on it going up.
 
 ## Release script

@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "ohmai-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ohmai-core",
  "ohmai-usage",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "ohmai-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "humantime",
  "libc",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "ohmai-usage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "humantime",
  "libc",
