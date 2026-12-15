@@ -183,15 +183,19 @@ private struct SessionRowView: View {
 
     private var content: some View {
         HStack(alignment: .center, spacing: 10) {
-            dot
             VStack(alignment: .leading, spacing: 1) {
-                Text(project)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                // The dot belongs to the project's line, not the row's middle.
+                HStack(spacing: 10) {
+                    dot
+                    Text(project)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Text(row.background ? "\(row.key.agent.displayName) · background" : row.key.agent.displayName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .padding(.leading, 18)
             }
             Spacer(minLength: 8)
             status
