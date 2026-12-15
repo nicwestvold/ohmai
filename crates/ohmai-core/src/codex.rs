@@ -34,6 +34,10 @@ struct Record<'a> {
 struct Metadata {
     id: String,
     cwd: Option<PathBuf>,
+    /// Set on threads Codex runs for another one, such as an auto-review. The parent's
+    /// open turn already covers them, so they are never listed as sessions.
+    #[serde(default)]
+    parent_thread_id: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -66,10 +70,15 @@ struct Rollout {
     metadata: Option<Metadata>,
     last_evidence_at: Option<SystemTime>,
     turn: Option<Turn>,
+    /// When the current turn state began: the first open turn's start, or the finish.
+    turn_since: Option<SystemTime>,
     open: BTreeSet<String>,
     anonymous: usize,
     incomplete: bool,
     sampled: bool,
+    /// Whether a `codex` process held the rollout at the last writer sample. Kept between
+    /// samples, so a finished turn needs no process scan of its own on every refresh.
+    held: Option<bool>,
     boundary: u64,
     offset: u64,
 }
@@ -80,11 +89,14 @@ fn read(file: File, coverage: &mut Coverage) -> Option<Session> {
     if state.incomplete {
         *coverage = Coverage::Partial;
     }
-    state.session()
+    if state.subagent() {
+        return None;
+    }
+    state.session(None)
 }
 
 impl Rollout {
-    fn lifecycle(&mut self, payload: &str) -> Option<()> {
+    fn lifecycle(&mut self, payload: &str, at: Option<SystemTime>) -> Option<()> {
         let event: Event = serde_json::from_str(payload).ok()?;
         let outcome = match event.kind {
             "task_started" => Turn::Open,
@@ -118,6 +130,9 @@ impl Rollout {
             self.anonymous = self.anonymous.saturating_sub(1);
         }
         if outcome == Turn::Open || (self.open.is_empty() && self.anonymous == 0) {
+            if self.turn != Some(Turn::Open) || outcome != Turn::Open {
+                self.turn_since = at;
+            }
             self.turn = Some(outcome);
         }
         Some(())
@@ -149,11 +164,11 @@ impl Rollout {
                 }
                 Err(_) => return None,
             };
-            if let Some(raw) = record.timestamp {
-                self.last_evidence_at = self
-                    .last_evidence_at
-                    .max(Some(humantime::parse_rfc3339(raw).ok()?));
-            }
+            let at = match record.timestamp {
+                Some(raw) => Some(humantime::parse_rfc3339(raw).ok()?),
+                None => None,
+            };
+            self.last_evidence_at = self.last_evidence_at.max(at);
             match record.kind {
                 "session_meta" => {
                     let meta: Metadata = serde_json::from_str(record.payload.get()).ok()?;
@@ -164,7 +179,7 @@ impl Rollout {
                     }
                     self.metadata = Some(meta);
                 }
-                "event_msg" => self.lifecycle(record.payload.get())?,
+                "event_msg" => self.lifecycle(record.payload.get(), at)?,
                 _ => {}
             }
             self.offset += count as u64;
@@ -179,17 +194,37 @@ impl Rollout {
         self.turn == Some(Turn::Open) || (self.sampled && self.turn.is_none())
     }
 
-    fn session(&self) -> Option<Session> {
+    fn subagent(&self) -> bool {
+        self.metadata
+            .as_ref()
+            .is_some_and(|m| m.parent_thread_id.is_some())
+    }
+
+    /// `held`: whether a `codex` process holds the rollout for writing, when known.
+    /// Codex keeps a loaded conversation's rollout open, finished turn or not, so a held
+    /// rollout with no open turn is a session waiting for its next prompt, and a complete
+    /// sample without a holder means the session was closed.
+    fn session(&self, held: Option<bool>) -> Option<Session> {
         let meta = self.metadata.as_ref()?;
+        let turn = self.turn.unwrap_or(Turn::Unknown);
+        let finished = matches!(turn, Turn::Completed | Turn::Interrupted);
         Some(Session {
             id: meta.id.clone(),
             cwd: meta.cwd.clone(),
             pid: None,
-            activity: Activity::Unknown,
-            activity_since: None,
+            activity: if finished && held == Some(true) {
+                Activity::Idle
+            } else {
+                Activity::Unknown
+            },
+            activity_since: self.turn.and(self.turn_since),
             last_evidence_at: self.last_evidence_at,
-            liveness: Liveness::Unknown,
-            turn: self.turn.unwrap_or(Turn::Unknown),
+            liveness: match held {
+                Some(true) if finished => Liveness::Alive,
+                Some(false) => Liveness::Exited,
+                _ => Liveness::Unknown,
+            },
+            turn,
         })
     }
 }
@@ -272,8 +307,8 @@ impl Reader {
                 let held = self
                     .writers
                     .get_or_insert_with(writers::Writers::scan)
-                    .get(&info)
-                    .is_some();
+                    .holds(&info)
+                    == Some(true);
                 #[cfg(not(target_os = "macos"))]
                 let held = false;
                 if held || now.duration_since(time).unwrap_or_default() <= RECENT {
@@ -287,18 +322,14 @@ impl Reader {
         );
         let mut remaining = BYTE_BUDGET;
         let mut previous = std::mem::take(&mut self.files);
-        for Reverse((held, time, path)) in recent.into_sorted_vec() {
+        // A held rollout stays listed past the history window: its session is still
+        // open, even if it has been idle for days.
+        for Reverse((_, _, path)) in recent.into_sorted_vec() {
             let Some((metadata, state)) = update(&path, previous.remove(&path), &mut remaining)
             else {
                 report.coverage = Coverage::Partial;
                 continue;
             };
-            if held
-                && now.duration_since(time).unwrap_or_default() > RECENT
-                && !state.needs_writer()
-            {
-                continue;
-            }
             if state.metadata.is_none() {
                 report.coverage = Coverage::Partial;
                 continue;
@@ -363,12 +394,34 @@ impl Reader {
     }
 
     fn summarize(&mut self, mut report: Report) -> Report {
+        // Open turns need a fresh sample for their pid. Finished turns reuse the last one
+        // until discovery, which samples anyway, so telling an idle session from a closed
+        // one adds no process scans.
+        #[cfg(target_os = "macos")]
+        {
+            let open = self
+                .files
+                .values()
+                .any(|(_, s)| s.metadata.is_some() && !s.subagent() && s.needs_writer());
+            if self.writers.is_some() || open {
+                let writers = self.writers.get_or_insert_with(writers::Writers::scan);
+                writers.restrict(self.files.values().map(|(info, _)| info));
+                for (info, state) in self.files.values_mut() {
+                    state.held = writers.holds(info);
+                }
+            }
+        }
         let mut latest = std::collections::BTreeMap::new();
         for (path, (info, state)) in &self.files {
             let Some(meta) = &state.metadata else {
                 continue;
             };
-            if state.incomplete || state.sampled {
+            if state.subagent() {
+                continue;
+            }
+            // A sampled tail that shows the latest turn starting or ending is evidence
+            // enough. A misread there can only miss work, which lets the Mac sleep.
+            if state.incomplete || (state.sampled && state.turn.is_none()) {
                 report.coverage = Coverage::Partial;
             }
             let key = (state.last_evidence_at, info.modified().ok(), path);
@@ -377,16 +430,10 @@ impl Reader {
                 *best = (key, state, info);
             }
         }
-        #[cfg(target_os = "macos")]
-        if self.writers.is_some() || latest.values().any(|(_, state, _)| state.needs_writer()) {
-            self.writers
-                .get_or_insert_with(writers::Writers::scan)
-                .restrict(self.files.values().map(|(info, _)| info));
-        }
         report.sessions = latest
             .into_values()
             .filter_map(|(_, state, _info)| {
-                let session = state.session()?;
+                let session = state.session(state.held)?;
                 #[cfg(target_os = "macos")]
                 if state.needs_writer()
                     && let Some(pid) = self.writers.as_ref().and_then(|w| w.get(_info))
@@ -458,13 +505,13 @@ mod tests {
         let mut state = Rollout::default();
         for n in 0..=MAX_OPEN {
             let event = format!(r#"{{"type":"task_started","turn_id":"{n}"}}"#);
-            assert_eq!(state.lifecycle(&event).is_some(), n < MAX_OPEN);
+            assert_eq!(state.lifecycle(&event, None).is_some(), n < MAX_OPEN);
         }
         let event = format!(
             r#"{{"type":"task_started","turn_id":"{}"}}"#,
             "a".repeat(257)
         );
-        assert!(Rollout::default().lifecycle(&event).is_none());
+        assert!(Rollout::default().lifecycle(&event, None).is_none());
     }
 
     #[test]
@@ -519,5 +566,85 @@ mod tests {
         fs::remove_dir_all(&nested).unwrap();
         assert_eq!(reader.discover(root, now).coverage, Coverage::Complete);
         assert!(reader.files.is_empty());
+    }
+
+    fn rollout(lines: &str) -> Rollout {
+        let mut state = Rollout::default();
+        state.feed(lines.as_bytes()).unwrap();
+        state
+    }
+
+    const META: &str =
+        r#"{"timestamp":"2026-12-14T10:00:00Z","type":"session_meta","payload":{"id":"a"}}"#;
+    const STARTED: &str = r#"{"timestamp":"2026-12-14T10:01:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}"#;
+    const DONE: &str = r#"{"timestamp":"2026-12-14T10:05:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}"#;
+
+    fn at(raw: &str) -> Option<SystemTime> {
+        Some(humantime::parse_rfc3339(raw).unwrap())
+    }
+
+    #[test]
+    fn a_held_finished_rollout_is_idle_and_an_unheld_one_closed() {
+        let state = rollout(&format!("{META}\n{STARTED}\n{DONE}\n"));
+        let open = state.session(Some(true)).unwrap();
+        assert_eq!(open.activity, Activity::Idle);
+        assert_eq!(open.liveness, Liveness::Alive);
+        assert_eq!(open.activity_since, at("2026-12-14T10:05:00Z"));
+        let closed = state.session(Some(false)).unwrap();
+        assert_eq!(closed.activity, Activity::Unknown);
+        assert_eq!(closed.liveness, Liveness::Exited);
+        // A sample cut short, or no sample at all, proves nothing.
+        let unknown = state.session(None).unwrap();
+        assert_eq!(unknown.liveness, Liveness::Unknown);
+        assert_eq!(unknown.activity, Activity::Unknown);
+    }
+
+    #[test]
+    fn an_open_turn_reports_its_start_through_later_turns() {
+        let second = r#"{"timestamp":"2026-12-14T10:02:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}"#;
+        let state = rollout(&format!("{META}\n{STARTED}\n{second}\n"));
+        let row = state.session(Some(true)).unwrap();
+        assert_eq!(row.turn, Turn::Open);
+        assert_eq!(row.activity_since, at("2026-12-14T10:01:00Z"));
+        // An open turn's liveness comes from its writer's pid, not from `held` alone.
+        assert_eq!(row.liveness, Liveness::Unknown);
+        assert_eq!(
+            state.session(Some(false)).unwrap().liveness,
+            Liveness::Exited
+        );
+    }
+
+    #[test]
+    fn threads_run_for_another_thread_are_not_sessions() {
+        let review = r#"{"timestamp":"2026-12-14T10:00:00Z","type":"session_meta","payload":{"id":"r","parent_thread_id":"a","source":{"subagent":{"other":"guardian"}}}}"#;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("rollout-r.jsonl"),
+            format!("{review}\n{STARTED}\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("rollout-a.jsonl"),
+            format!("{META}\n{STARTED}\n"),
+        )
+        .unwrap();
+        let ids: Vec<_> = scan(dir.path())
+            .sessions
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, ["a"]);
+        let mut reader = Reader::default();
+        let now = SystemTime::now();
+        let ids: Vec<_> = reader
+            .discover(dir.path(), now)
+            .sessions
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, ["a"]);
+        // An explicit null is not a parent.
+        let plain = r#"{"type":"session_meta","payload":{"id":"n","parent_thread_id":null}}"#;
+        assert!(!rollout(&format!("{plain}\n")).subagent());
     }
 }

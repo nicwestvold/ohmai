@@ -74,8 +74,12 @@ extension WatchSnapshot {
     /// including finished turns. A report that is not complete can't say a session ended:
     /// its rows keep their last known state, unconfirmed.
     ///
-    /// A finished Codex turn is shown only for a session this app run already tracks, and only
-    /// within the quiet limit: Codex keeps a day of rollouts, and old ones aren't news.
+    /// Codex keeps a loaded conversation's rollout open. A finished turn whose rollout is
+    /// still held is a session waiting for its next prompt, shown as idle for as long as it
+    /// stays open; one no process holds was closed. Without that evidence (the writer check
+    /// was cut short), a finished turn is shown only for a session this app run already
+    /// tracks, and only within the quiet limit: Codex keeps a day of rollouts, and old ones
+    /// aren't news.
     ///
     /// Rows of a provider a Swift adapter has taken over are left to that adapter.
     public func apply(
@@ -114,6 +118,8 @@ extension WatchSnapshot {
                 case .unconfirm(let key):
                     registry.unconfirm(key, now: now)
                     present.insert(key)
+                case .exited(let key):
+                    registry.end(key, reason: .exited, now: now)
                 case nil:
                     continue
                 }
@@ -130,6 +136,8 @@ private enum Reading {
     case observe(SessionObservation)
     case finished(SessionKey, Date?)
     case unconfirm(SessionKey)
+    /// The source confirmed the session is over.
+    case exited(SessionKey)
 }
 
 private extension WatchSnapshot.Session {
@@ -141,11 +149,16 @@ private extension WatchSnapshot.Session {
 
         if agent == .codex {
             let key = SessionKey(agent: .codex, sessionId: id, pid: 0)
+            if liveness == "exited" { return .exited(key) }
             switch turn {
             case "open" where liveness == "alive":
                 return .observe(SessionObservation(
                     key: key, observed: stale ? .quiet : .working, at: now,
                     since: stale ? evidence : since, evidence: evidence, project: cwd))
+            case "completed" where liveness == "alive" && activity == "idle",
+                 "interrupted" where liveness == "alive" && activity == "idle":
+                return .observe(SessionObservation(
+                    key: key, observed: .idle, at: now, since: since ?? evidence, evidence: evidence, project: cwd))
             case "completed", "interrupted":
                 return .finished(key, evidence)
             default:

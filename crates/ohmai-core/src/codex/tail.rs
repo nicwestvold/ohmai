@@ -148,8 +148,9 @@ mod tests {
         let second = update(&path, Some(first), &mut budget).unwrap();
         assert_eq!(second.1.turn, Some(Turn::Completed));
         assert!(!second.1.incomplete);
+        // The sampled tail shows how the latest turn ended, so the report is complete.
         let report = Reader::default().discover(dir.path(), SystemTime::now());
-        assert_eq!(report.coverage, Coverage::Partial);
+        assert_eq!(report.coverage, Coverage::Complete);
         assert_eq!(report.sessions[0].turn, Turn::Completed);
     }
 
@@ -176,7 +177,7 @@ mod tests {
         let rewritten = format!("{}{}{}", META.replace("\"a\"", "\"b\""), START, END);
         fs::write(&path, &rewritten).unwrap();
         let second = update(&path, Some(first), &mut budget).unwrap();
-        let row = second.1.session().unwrap();
+        let row = second.1.session(None).unwrap();
         assert_eq!(row.id, "b");
         assert_eq!(row.turn, Turn::Completed);
         let swap = dir.path().join("swap");
@@ -189,6 +190,6 @@ mod tests {
             .unwrap();
         fs::rename(swap, &path).unwrap();
         let third = update(&path, Some(second), &mut budget).unwrap();
-        assert_eq!(third.1.session().unwrap().id, "c");
+        assert_eq!(third.1.session(None).unwrap().id, "c");
     }
 }

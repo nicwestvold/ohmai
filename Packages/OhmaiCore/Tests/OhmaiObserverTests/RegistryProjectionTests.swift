@@ -181,6 +181,37 @@ struct RegistryProjectionTests {
         #expect(registry.rows.first?.condition == .ended(.notObserved))
     }
 
+    @Test func anOpenCodexSessionWaitingForAPromptStaysIdle() throws {
+        let idle = snapshot([row(state: "idle", turn: "completed", pid: nil, since: 9_000_000)], .codex)
+        var registry = SessionRegistry()
+        project(idle, into: &registry)
+        // No need to have seen it working: its rollout is held, so the session is open.
+        let shown = try #require(registry.rows.first)
+        #expect(shown.observed == .idle)
+        #expect(shown.since == Date(timeIntervalSince1970: 9000))
+        #expect(shown.heldUntil == nil)
+        // It stays past the quiet limit, for as long as it is held.
+        project(idle, into: &registry, at: now.addingTimeInterval(quiet * 3))
+        #expect(registry.rows.first?.observed == .idle)
+        #expect(registry.rows.first?.isCurrent == true)
+        // Closed after finishing: nothing was lost, so it just leaves.
+        let closed = snapshot([row(state: "unknown", turn: "completed", pid: nil, liveness: "exited")], .codex)
+        project(closed, into: &registry, at: now.addingTimeInterval(quiet * 3 + 5))
+        #expect(registry.rows.isEmpty)
+    }
+
+    @Test func aCodexSessionClosedMidTurnEndsAsExited() {
+        var registry = SessionRegistry()
+        project(snapshot([row(state: "unknown", turn: "open")], .codex), into: &registry)
+        project(snapshot([row(state: "unknown", turn: "open", pid: nil, liveness: "exited")], .codex), into: &registry,
+                at: now.addingTimeInterval(5))
+        #expect(registry.rows.first?.condition == .ended(.exited))
+        // A closed rollout this run never tracked is not news.
+        var fresh = SessionRegistry()
+        project(snapshot([row(state: "unknown", turn: "completed", pid: nil, liveness: "exited")], .codex), into: &fresh)
+        #expect(fresh.rows.isEmpty)
+    }
+
     @Test func anotherAgentsReportLeavesRowsAlone() {
         var registry = SessionRegistry()
         project(snapshot([row()]), into: &registry)

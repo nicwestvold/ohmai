@@ -1,5 +1,6 @@
-//! Positive evidence only. Match writable descriptors by device and inode without
-//! asking the kernel for file paths, process arguments or environment variables.
+//! Match writable descriptors by device and inode without asking the kernel for file
+//! paths, process arguments or environment variables. Only a complete sample, one that
+//! inspected every `codex` process, can say that no process holds a file.
 use std::{collections::HashMap, fs::Metadata, mem::MaybeUninit, os::unix::fs::MetadataExt};
 
 type FileId = (u64, u64);
@@ -47,18 +48,33 @@ fn is_codex(pid: i32) -> bool {
     len == 5 && &name[..5] == b"codex"
 }
 
+/// Writable holders by file identity: `None` marks a file held by more than one process.
 #[derive(Default)]
-pub(super) struct Writers(HashMap<FileId, Option<u32>>);
+pub(super) struct Writers {
+    held: HashMap<FileId, Option<u32>>,
+    complete: bool,
+}
 
 impl Writers {
+    /// The single process holding the file for writing.
     pub(super) fn get(&self, file: &Metadata) -> Option<u32> {
-        self.0.get(&identity(file)).copied().flatten()
+        self.held.get(&identity(file)).copied().flatten()
+    }
+
+    /// Whether any `codex` process holds the file for writing. `None` when the sample
+    /// was cut short, so a missing writer proves nothing.
+    pub(super) fn holds(&self, file: &Metadata) -> Option<bool> {
+        let held = self.held.contains_key(&identity(file));
+        (held || self.complete).then_some(held)
     }
 
     // Discard unrelated file identities before retaining a sample across ticks.
     pub(super) fn restrict<'a>(&mut self, files: impl Iterator<Item = &'a Metadata>) {
-        self.0 = files
-            .filter_map(|file| Some((identity(file), Some(self.get(file)?))))
+        self.held = files
+            .filter_map(|file| {
+                let id = identity(file);
+                Some((id, *self.held.get(&id)?))
+            })
             .collect();
     }
 
@@ -85,6 +101,7 @@ impl Writers {
                 return Self::default();
             }
         }
+        writers.complete = true;
         writers
     }
 
@@ -105,7 +122,9 @@ impl Writers {
             )
         };
         let count = bytes.max(0) as usize / size_of::<libc::proc_fdinfo>();
-        if bytes >= capacity || count > *budget {
+        // SAFETY: signal 0 only checks that the process exists.
+        let failed = bytes <= 0 && unsafe { libc::kill(pid, 0) } == 0;
+        if failed || bytes >= capacity || count > *budget {
             return false;
         }
         *budget -= count;
@@ -114,7 +133,7 @@ impl Writers {
                 && let Some(id) = writable_file(pid, fd.proc_fd)
             {
                 let pid = pid as u32;
-                let writer = self.0.entry(id).or_insert(Some(pid));
+                let writer = self.held.entry(id).or_insert(Some(pid));
                 if *writer != Some(pid) {
                     *writer = None;
                 }
@@ -138,10 +157,13 @@ mod tests {
         let probe = || {
             let mut writers = Writers::default();
             assert!(writers.inspect(std::process::id() as i32, &mut 8192));
-            writers.get(&info)
+            writers.complete = true;
+            (writers.get(&info), writers.holds(&info))
         };
-        assert_eq!(probe(), Some(std::process::id()));
+        assert_eq!(probe(), (Some(std::process::id()), Some(true)));
         drop(output);
-        assert_eq!(probe(), None);
+        assert_eq!(probe(), (None, Some(false)));
+        // A sample cut short can confirm a writer but never rule one out.
+        assert_eq!(Writers::default().holds(&info), None);
     }
 }

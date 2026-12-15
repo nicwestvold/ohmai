@@ -86,6 +86,18 @@ struct CodexRolloutTests {
         #expect(!r.hasOpenTurn)
     }
 
+    @Test func aThreadRunForAnotherIsNeverBusy() {
+        let start = #"{"timestamp":"2026-11-14T20:11:18.952Z","ordinal":1,"type":"event_msg","payload":{"type":"task_started"}}"#
+        var review = CodexRollout()
+        let meta = #"{"timestamp":"2026-11-14T20:11:18.952Z","ordinal":0,"type":"session_meta","payload":{"id":"r","parent_thread_id":"a","source":{"subagent":{"other":"guardian"}}}}"#
+        review.feed(Data((meta + "\n" + start + "\n").utf8))
+        #expect(review.isSubagent && !review.hasOpenTurn)
+        var plain = CodexRollout()
+        let nullParent = #"{"timestamp":"2026-11-14T20:11:18.952Z","ordinal":0,"type":"session_meta","payload":{"id":"a","parent_thread_id":null}}"#
+        plain.feed(Data((nullParent + "\n" + start + "\n").utf8))
+        #expect(!plain.isSubagent && plain.hasOpenTurn)
+    }
+
     @Test func parsesTimestamps() throws {
         let fractional = try #require(Header.parseTimestamp("2026-11-14T20:11:18.952Z"))
         #expect(abs(fractional.timeIntervalSince1970 - 1_794_687_078.952) < 0.001)

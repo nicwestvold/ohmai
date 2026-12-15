@@ -12,6 +12,9 @@ import Foundation
 public struct CodexRollout: Sendable, Equatable {
     public private(set) var sessionId: String?
     public private(set) var cwd: String?
+    /// A thread Codex runs for another one, such as an auto-review. The parent's open turn
+    /// already covers it, so it is never reported as a session.
+    public private(set) var isSubagent = false
     /// Turns started but not yet completed or aborted. Never negative.
     public private(set) var openTurns = 0
     /// A metadata-only rollout also has zero open turns. Only a terminal event confirms completion.
@@ -32,7 +35,7 @@ public struct CodexRollout: Sendable, Equatable {
 
     public init() {}
 
-    public var hasOpenTurn: Bool { openTurns > 0 }
+    public var hasOpenTurn: Bool { openTurns > 0 && !isSubagent }
 
     /// Feeds newly appended bytes. Incomplete trailing lines are held until the next feed.
     public mutating func feed(_ data: Data) {
@@ -77,6 +80,7 @@ public struct CodexRollout: Sendable, Equatable {
         else { return }
         if let id = payload["id"] as? String, !id.isEmpty { sessionId = id }
         if let cwd = payload["cwd"] as? String { self.cwd = cwd }
+        if let parent = payload["parent_thread_id"], !(parent is NSNull) { isSubagent = true }
     }
 }
 
