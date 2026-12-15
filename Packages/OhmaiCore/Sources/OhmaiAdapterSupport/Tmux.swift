@@ -81,18 +81,31 @@ public struct Tmux: Sendable {
     }
 }
 
-/// Runs the tmux binary the server itself runs, so the client speaks its protocol version.
+/// Runs a tmux binary: the one the server runs, so the client speaks its protocol version,
+/// or an installed one when that's gone.
 public struct TmuxProcess: TmuxRunning {
     /// Long enough for a busy server; a hung one must not hold up the click.
     static let timeout: TimeInterval = 1
+    /// Where package managers put tmux. An app opened from Finder has no shell `PATH`.
+    static let installed = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/opt/local/bin/tmux", "/usr/bin/tmux"]
     let executable: URL
 
-    /// The executable of the running tmux server `pid`, or nil.
+    /// A binary for the running tmux server `pid`, or nil if there's none.
+    ///
+    /// An upgrade deletes the binary a long-running server started from (Homebrew removes the
+    /// old version's folder), and then the kernel no longer has its path. An installed binary
+    /// of the next version still talks to it; `Tmux.pane` checks it reached that server.
     public init?(server pid: Int32) {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        guard URL(fileURLWithPath: path).lastPathComponent == "tmux" else { return nil }
+        if proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 {
+            let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            if URL(fileURLWithPath: path).lastPathComponent == "tmux",
+               FileManager.default.isExecutableFile(atPath: path) {
+                executable = URL(fileURLWithPath: path)
+                return
+            }
+        }
+        guard let path = Self.installed.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
         executable = URL(fileURLWithPath: path)
     }
 

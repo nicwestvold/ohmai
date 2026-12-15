@@ -1,6 +1,9 @@
 import AppKit
 import OhmaiAdapterSupport
 import OhmaiCore
+import os
+
+private let log = Logger(subsystem: "com.westvold.ohmai", category: "focus")
 
 /// Brings forward the app that shows a session's terminal. In tmux it also switches the
 /// most recently used attached client to the session's pane. It doesn't pick the app's
@@ -24,9 +27,14 @@ enum TerminalFocus {
         let pid = key.pid
         // tmux runs as a child process: keep it off the main thread.
         guard let appPid = await Task.detached(operation: { locate(pid) }).value,
-              let app = NSRunningApplication(processIdentifier: appPid) else { return false }
+              let app = NSRunningApplication(processIdentifier: appPid) else {
+            log.info("No terminal app found for a \(key.agent.rawValue, privacy: .public) session")
+            return false
+        }
         NSApp.yieldActivation(to: app)
-        return app.activate()
+        let activated = app.activate()
+        log.info("Brought \(app.bundleIdentifier ?? "an app", privacy: .public) forward: \(activated, privacy: .public)")
+        return activated
     }
 
     /// The pid of the app to activate, after switching tmux to the pane when it's in one.
@@ -37,9 +45,11 @@ enum TerminalFocus {
             if let pane = tmux.pane(server: found.server, panePid: found.panePid) {
                 for client in tmux.clients() {
                     guard let app = TerminalHost.find(for: client.pid, in: table, resolve: appPid(for:)) else { continue }
-                    tmux.show(pane: pane, on: client)
+                    let switched = tmux.show(pane: pane, on: client)
+                    log.info("Switched a tmux client to the session's pane: \(switched, privacy: .public)")
                     return app
                 }
+                log.info("The session's tmux pane has no attached client in a terminal app")
                 return nil
             }
         }
