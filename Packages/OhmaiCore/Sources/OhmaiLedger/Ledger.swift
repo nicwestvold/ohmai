@@ -24,6 +24,9 @@ final class Ledger {
         let input, output, cacheRead, cacheWrite5m, cacheWrite1h: Int
         /// Sum of agent-recorded costs, when this group's records carry them (pi).
         let recordedCost: Double?
+        /// Every request here exceeded its model's long-context threshold. Requests are
+        /// binned one by one, so a day's sum never moves small requests into the long tier.
+        var longContext = false
     }
 
     private var db: OpaquePointer?
@@ -117,17 +120,36 @@ final class Ledger {
             state: state)
     }
 
-    /// Usage grouped by agent, local day and model, from `since` on.
-    func groups(since: Date) throws -> [Group] {
+    /// Usage grouped by agent, local day and model, from `since` on. `longContextAbove` gives
+    /// a model's per-request long-context threshold (prompt tokens), if it has one: requests
+    /// over it are grouped apart, since the tier prices each request on its own size.
+    func groups(since: Date, longContextAbove: (String) -> Int? = { _ in nil }) throws -> [Group] {
+        var thresholds: [(model: String, above: Int)] = []
+        let models = try prepare("SELECT DISTINCT model FROM usage_records WHERE ts >= ?")
+        defer { sqlite3_finalize(models) }
+        sqlite3_bind_double(models, 1, since.timeIntervalSince1970)
+        while sqlite3_step(models) == SQLITE_ROW {
+            let model = text(models, 0)
+            if let above = longContextAbove(model) { thresholds.append((model, above)) }
+        }
+        // ?1 is `since`; each model with a tier binds its name and threshold after it.
+        let whens = thresholds.indices.map { "WHEN ?\($0 * 2 + 2) THEN ?\($0 * 2 + 3)" }.joined(separator: " ")
+        let long = thresholds.isEmpty ? "0" : """
+            COALESCE(input + cache_read + cache_write_5m + cache_write_1h > CASE model \(whens) END, 0)
+            """
         let stmt = try prepare("""
             SELECT agent, date(ts, 'unixepoch', 'localtime') AS day, model,
                    SUM(input), SUM(output), SUM(cache_read), SUM(cache_write_5m), SUM(cache_write_1h),
-                   SUM(recorded_cost), recorded_cost IS NOT NULL AS has_cost
-            FROM usage_records WHERE ts >= ?
-            GROUP BY agent, day, model, has_cost
+                   SUM(recorded_cost), recorded_cost IS NOT NULL AS has_cost, \(long) AS long_context
+            FROM usage_records WHERE ts >= ?1
+            GROUP BY agent, day, model, has_cost, long_context
             """)
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_double(stmt, 1, since.timeIntervalSince1970)
+        for (i, t) in thresholds.enumerated() {
+            bind(stmt, Int32(i * 2 + 2), t.model)
+            sqlite3_bind_int64(stmt, Int32(i * 2 + 3), Int64(t.above))
+        }
         var out: [Group] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let agent = Agent(rawValue: text(stmt, 0)), let day = Self.day(text(stmt, 1)) else { continue }
@@ -135,7 +157,8 @@ final class Ledger {
                 agent: agent, day: day, model: text(stmt, 2),
                 input: int(stmt, 3), output: int(stmt, 4), cacheRead: int(stmt, 5),
                 cacheWrite5m: int(stmt, 6), cacheWrite1h: int(stmt, 7),
-                recordedCost: sqlite3_column_int(stmt, 9) != 0 ? sqlite3_column_double(stmt, 8) : nil))
+                recordedCost: sqlite3_column_int(stmt, 9) != 0 ? sqlite3_column_double(stmt, 8) : nil,
+                longContext: sqlite3_column_int(stmt, 10) != 0))
         }
         return out
     }

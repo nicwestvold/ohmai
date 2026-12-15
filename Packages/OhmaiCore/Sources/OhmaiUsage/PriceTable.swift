@@ -45,10 +45,9 @@ public struct PriceTable: Sendable, Equatable {
                 noPublishedPrice: try c.decodeIfPresent(Bool.self, forKey: .noPublishedPrice) ?? false)
         }
 
-        /// The rates for one request: the long-context tier once its input (uncached, cached
-        /// and cache writes together) exceeds the threshold.
-        func rates(forInput tokens: Int) -> (input: Double, output: Double, cacheRead: Double, cacheWrite5m: Double, cacheWrite1h: Double) {
-            if let long = longContext, tokens > long.above {
+        /// The standard rates, or the long-context tier when `long` and the model has one.
+        func rates(long: Bool) -> (input: Double, output: Double, cacheRead: Double, cacheWrite5m: Double, cacheWrite1h: Double) {
+            if long, let long = longContext {
                 return (long.input, long.output, long.cacheRead, long.cacheWrite5m, long.cacheWrite1h)
             }
             return (input, output, cacheRead, cacheWrite5m, cacheWrite1h)
@@ -123,7 +122,11 @@ public struct PriceTable: Sendable, Equatable {
     }
 
     /// Recorded cost wins; otherwise the table; otherwise unpriced.
-    public func totals(for record: UsageRecord) -> UsageTotals {
+    ///
+    /// `longContext` says whether the long-context tier applies. Leave it nil for a single
+    /// request, which is judged on its own input (uncached, cached and cache writes together).
+    /// A sum of requests must pass it: the tier is per request, never per day.
+    public func totals(for record: UsageRecord, longContext: Bool? = nil) -> UsageTotals {
         if let recorded = record.recordedCost {
             return UsageTotals(tokens: record.totalTokens, cost: recorded)
         }
@@ -131,7 +134,8 @@ public struct PriceTable: Sendable, Equatable {
             return UsageTotals(tokens: record.totalTokens, cost: 0, unpricedTokens: record.totalTokens)
         }
         let perToken = 1.0 / 1_000_000
-        let rate = p.rates(forInput: record.input + record.cacheRead + record.cacheWrite5m + record.cacheWrite1h)
+        let prompt = record.input + record.cacheRead + record.cacheWrite5m + record.cacheWrite1h
+        let rate = p.rates(long: longContext ?? p.longContext.map { prompt > $0.above } ?? false)
         let cost = (Double(record.input) * rate.input
             + Double(record.output) * rate.output
             + Double(record.cacheRead) * rate.cacheRead

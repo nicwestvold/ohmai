@@ -117,4 +117,28 @@ struct LedgerTests {
         #expect(row.change == 0)
         #expect(row.thisMonth.tokens == 1160)
     }
+
+    @Test func longContextTierIsPerRequestNotPerDay() async throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let sid = "00000000-0000-7000-8000-000000000c01"
+        let file = box.root.appending(path: "home/.codex/sessions/2026/11/10/rollout-2026-11-10T09-00-00-\(sid).jsonl")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func usage(_ id: String, input: Int) -> String {
+            #"{"timestamp":"2026-11-10T12:00:00.000Z","ordinal":2,"type":"token_usage_record","payload":{"session_id":"\#(sid)","response_id":"\#(id)","usage":{"input_tokens":\#(input),"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0}}}"#
+        }
+        try box.append([
+            #"{"timestamp":"2026-11-10T12:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"id":"\#(sid)"}}"#,
+            #"{"timestamp":"2026-11-10T12:00:00.000Z","ordinal":1,"type":"turn_context","payload":{"model":"gpt-6.1-sol"}}"#,
+            usage("resp_1", input: 200_000), usage("resp_2", input: 200_000), usage("resp_3", input: 300_000),
+        ].joined(separator: "\n") + "\n", to: file)
+        let importer = try box.importer()
+        _ = await importer.importAll()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let today = cal.date(from: DateComponents(year: 2026, month: 11, day: 14, hour: 12))!
+        let row = try #require(await importer.comparison(today: today, calendar: cal).rows.first)
+        // Two requests under 272K at $2 and one over it at $4. The day's 700K sum is not a request.
+        #expect(abs(row.thisMonth.cost - (0.4 + 0.4 + 1.2)) < 1e-9)
+    }
 }

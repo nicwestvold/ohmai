@@ -97,7 +97,9 @@ public actor UsageImporter {
         let lastMonthStart = calendar.date(from: DateComponents(
             year: todayKey.month == 1 ? todayKey.year - 1 : todayKey.year,
             month: todayKey.month == 1 ? 12 : todayKey.month - 1, day: 1))!
-        let groups = (try? ledger.groups(since: lastMonthStart.addingTimeInterval(-86_400))) ?? []
+        let groups = (try? ledger.groups(
+            since: lastMonthStart.addingTimeInterval(-86_400),
+            longContextAbove: { prices.price(for: $0)?.longContext?.above })) ?? []
         let daily = groups.map { g in
             DailyUsage(agent: g.agent, day: g.day, totals: Self.totals(g, prices: prices))
         }
@@ -112,7 +114,7 @@ public actor UsageImporter {
             dedupeKey: "", agent: g.agent, sessionId: "", model: g.model, timestamp: .distantPast,
             input: g.input, output: g.output, cacheRead: g.cacheRead,
             cacheWrite5m: g.cacheWrite5m, cacheWrite1h: g.cacheWrite1h, recordedCost: g.recordedCost)
-        return prices.totals(for: record)
+        return prices.totals(for: record, longContext: g.longContext)
     }
 
     // MARK: - One file
