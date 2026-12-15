@@ -218,9 +218,11 @@ private struct AgentMeter: View {
 
     private func value(_ t: UsageTotals) -> Double { row.basis == .cost ? t.cost : Double(t.tokens) }
 
-    /// "of $2,905 in Oct" under last month, "2.1× Oct" past it, "new" with no history.
+    /// "of $2,905 in Oct" under last month, "2.1× Oct" past it, "from <$1 in Oct" far past it
+    /// (a multiple of a near-empty month says nothing), "new" with no history.
     private var trailing: String {
         guard row.lastMonthTotal.tokens > 0, let progress = row.progress else { return "new" }
+        if progress >= 10 { return "from " + Format.amount(row.lastMonthTotal, basis: row.basis) + " in \(lastMonth.prefix(3))" }
         if progress > 1 { return Format.multiple(progress) + " \(lastMonth.prefix(3))" }
         return "of " + Format.amount(row.lastMonthTotal, basis: row.basis)
     }
