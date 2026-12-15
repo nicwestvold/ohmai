@@ -57,12 +57,26 @@ enum TerminalFocus {
     }
 
     private static func appPid(for pid: Int32) -> Int32? {
-        guard pid != ProcessInfo.processInfo.processIdentifier,
-              let running = NSRunningApplication(processIdentifier: pid) else { return nil }
-        if running.activationPolicy == .regular { return pid }
-        if let id = running.bundleIdentifier, let appID = appForServer[id] {
+        guard pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        if let running = NSRunningApplication(processIdentifier: pid), running.activationPolicy == .regular {
+            return pid
+        }
+        // Rex Server isn't registered with Launch Services, so only its bundle on disk names it.
+        if let id = bundleIdentifier(of: pid), let appID = appForServer[id] {
             return NSRunningApplication.runningApplications(withBundleIdentifier: appID).first?.processIdentifier
         }
         return nil
+    }
+
+    /// The bundle ID of the `.app` the process's executable sits in, or nil.
+    private static func bundleIdentifier(of pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        var url = URL(fileURLWithPath: String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        while url.pathExtension != "app" {
+            guard url.pathComponents.count > 1 else { return nil }
+            url.deleteLastPathComponent()
+        }
+        return Bundle(url: url)?.bundleIdentifier
     }
 }
