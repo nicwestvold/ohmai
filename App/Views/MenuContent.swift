@@ -183,9 +183,7 @@ private struct SessionRowView: View {
 
     private var content: some View {
         HStack(alignment: .center, spacing: 10) {
-            Circle()
-                .fill(row.key.agent.color)
-                .frame(width: 8, height: 8)
+            dot
             VStack(alignment: .leading, spacing: 1) {
                 Text(project)
                     .fontWeight(.medium)
@@ -198,7 +196,6 @@ private struct SessionRowView: View {
             Spacer(minLength: 8)
             status
         }
-        .opacity(isBackground ? 0.55 : 1)
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .background {
@@ -213,8 +210,19 @@ private struct SessionRowView: View {
         .help(help)
     }
 
-    /// Finished, ended and unconfirmed sessions sit back: nothing to do there.
-    private var isBackground: Bool {
+    /// The agent's color, solid while the session is active and a ring once there's
+    /// nothing going on: finished, ended or unconfirmed. Shape, not opacity, so the text
+    /// stays readable and the agent's color stays recognizable.
+    @ViewBuilder
+    private var dot: some View {
+        if isSettled {
+            Circle().strokeBorder(row.key.agent.color, lineWidth: 1.5).frame(width: 8, height: 8)
+        } else {
+            Circle().fill(row.key.agent.color).frame(width: 8, height: 8)
+        }
+    }
+
+    private var isSettled: Bool {
         !row.isCurrent || row.observed == .idle
     }
 
