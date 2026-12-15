@@ -200,6 +200,17 @@ struct RegistryProjectionTests {
         #expect(registry.rows.isEmpty)
     }
 
+    @Test func aCodexApprovalPromptNeedsYouThenWorkResumes() throws {
+        var registry = SessionRegistry()
+        project(snapshot([row(state: "waiting", turn: "open", since: 9_500_000)], .codex), into: &registry)
+        let waiting = try #require(registry.rows.first)
+        #expect(waiting.needsUser)
+        #expect(waiting.since == Date(timeIntervalSince1970: 9500))
+        // Answered: the turn carries on.
+        project(snapshot([row(state: "unknown", turn: "open")], .codex), into: &registry, at: now.addingTimeInterval(5))
+        #expect(registry.rows.first?.observed == .working)
+    }
+
     @Test func aCodexSessionClosedMidTurnEndsAsExited() {
         var registry = SessionRegistry()
         project(snapshot([row(state: "unknown", turn: "open")], .codex), into: &registry)

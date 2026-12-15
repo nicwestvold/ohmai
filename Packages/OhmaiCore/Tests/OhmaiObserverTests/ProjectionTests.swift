@@ -55,6 +55,12 @@ struct ProjectionTests {
         }
     }
 
+    /// An approval prompt reported by Codex's app-server (`--codex-server`) is a wait, capped like one.
+    @Test func codexWaitingOnApprovalIsAWait() {
+        let lease = preview(snapshot(.codex, state: "waiting", turn: "open")).leases.first
+        #expect(lease?.kind == .waiting(since: Date(timeIntervalSince1970: 9990)))
+    }
+
     @Test func replacedStatusWithOlderEvidenceWithdrawsPreviousClaim() {
         var book = LeaseBook()
         let busy = snapshot()

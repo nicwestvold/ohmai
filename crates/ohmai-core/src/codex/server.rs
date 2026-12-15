@@ -1,10 +1,10 @@
 //! Optional local status notifications. No thread reads, resumes or request handling.
 //! Socket traffic never queues behind a slow CLI consumer. Keep only current waits.
-use crate::{Activity, Provider, Report, Turn, scan};
+use crate::{Activity, Liveness, Provider, Report, Turn, scan};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     net::Shutdown,
     os::unix::{
         fs::{FileTypeExt, MetadataExt},
@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc::SyncSender},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tungstenite::{Message, client::client_with_config, protocol::WebSocketConfig};
 
@@ -48,7 +48,8 @@ struct Status<'a> {
 #[derive(Default)]
 struct State {
     connected: bool,
-    waits: HashSet<String>,
+    /// Threads waiting on the user, with when the wait began.
+    waits: HashMap<String, SystemTime>,
     discovery_attempts: u8,
 }
 
@@ -70,15 +71,15 @@ impl State {
                         .iter()
                         .any(|flag| matches!(*flag, "waitingOnApproval" | "waitingOnUserInput"))
             });
-        if waiting && !self.waits.contains(id) {
+        if waiting && !self.waits.contains_key(id) {
             if self.waits.len() >= super::MAX_FILES {
                 return None;
             }
-            self.waits.insert(id.to_owned());
+            self.waits.insert(id.to_owned(), SystemTime::now());
             self.discovery_attempts = 2;
             Some(true)
         } else {
-            Some(!waiting && self.waits.remove(id))
+            Some(!waiting && self.waits.remove(id).is_some())
         }
     }
 }
@@ -134,7 +135,7 @@ impl Listener {
         if state.discovery_attempts == 0 || (state.discovery_attempts == 1 && !tick) {
             return false;
         }
-        let missing = state.waits.iter().any(|id| {
+        let missing = state.waits.keys().any(|id| {
             !report
                 .sessions
                 .iter()
@@ -155,12 +156,30 @@ impl Listener {
         let state = self.state.lock().unwrap();
         let mut changed = false;
         for row in &mut report.sessions {
-            let activity = if matches!(row.turn, Turn::Open | Turn::Unknown)
-                && state.waits.contains(&row.id)
-            {
+            let wait = state
+                .waits
+                .get(&row.id)
+                .filter(|_| matches!(row.turn, Turn::Open | Turn::Unknown));
+            let activity = if let Some(&began) = wait {
+                // Waiting since the prompt appeared, not since the turn began.
+                changed |= row.activity_since != Some(began);
+                row.activity_since = Some(began);
                 Activity::Waiting
+            } else if row.activity == Activity::Waiting {
+                // The next rollout read restores the turn's own start.
+                row.activity_since = None;
+                // A wait this applied before, now over: back to what the rollout says, as
+                // `codex::session` decides it (a finished turn still held open is idle).
+                if matches!(row.turn, Turn::Completed | Turn::Interrupted)
+                    && row.liveness == Liveness::Alive
+                {
+                    Activity::Idle
+                } else {
+                    Activity::Unknown
+                }
             } else {
-                Activity::Unknown
+                // The rollout's own reading, such as idle for an open conversation, stays.
+                row.activity
             };
             changed |= row.activity != activity;
             row.activity = activity;
@@ -272,6 +291,53 @@ mod tests {
     use std::sync::mpsc::sync_channel;
 
     #[test]
+    fn a_wait_overlays_the_rollout_reading_and_clearing_restores_it() {
+        use crate::{Coverage, Session};
+        let (wake, _) = sync_channel(1);
+        let listener = Listener::new(PathBuf::from("/nonexistent/ohmai-test.sock"), wake);
+        let row = |id: &str, turn, activity, liveness| Session {
+            id: id.into(),
+            pid: None,
+            cwd: None,
+            background: false,
+            activity,
+            liveness,
+            turn,
+            activity_since: None,
+            last_evidence_at: None,
+        };
+        let mut report = Report {
+            provider: Provider::Codex,
+            coverage: Coverage::Complete,
+            sessions: vec![
+                row("open", Turn::Open, Activity::Unknown, Liveness::Alive),
+                row("idle", Turn::Completed, Activity::Idle, Liveness::Alive),
+            ],
+        };
+        // No waits: the rollout's reading stands, an open conversation stays idle.
+        assert!(!listener.apply(&mut report));
+        assert_eq!(report.sessions[1].activity, Activity::Idle);
+        listener
+            .state
+            .lock()
+            .unwrap()
+            .waits
+            .insert("open".into(), SystemTime::UNIX_EPOCH);
+        assert!(listener.apply(&mut report));
+        assert_eq!(report.sessions[0].activity, Activity::Waiting);
+        assert_eq!(
+            report.sessions[0].activity_since,
+            Some(SystemTime::UNIX_EPOCH)
+        );
+        // The approval is answered and the turn finishes, still open in Codex.
+        listener.state.lock().unwrap().waits.clear();
+        report.sessions[0].turn = Turn::Completed;
+        assert!(listener.apply(&mut report));
+        assert_eq!(report.sessions[0].activity, Activity::Idle);
+        assert_eq!(report.sessions[1].activity, Activity::Idle);
+    }
+
+    #[test]
     fn waits_are_bounded_and_cleared_by_new_status_or_unload() {
         let mut state = State::default();
         let mut update = |id: usize, method: &str, flags: &str| {
@@ -317,7 +383,7 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
         socket.send(Message::text(r#"{"method":"thread/status/changed","params":{"threadId":"a","status":{"type":"active","activeFlags":["waitingOnApproval"]}}}"#)).unwrap();
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(state.lock().unwrap().waits.contains("a"));
+        assert!(state.lock().unwrap().waits.contains_key("a"));
         drop(socket);
         task.join().unwrap();
         assert!(!state.lock().unwrap().connected);

@@ -46,7 +46,9 @@ public final class WatchClient {
         }
         let child = Process()
         child.executableURL = executable
-        child.arguments = ["watch", "--json"]
+        // `--codex-server` listens on the Codex app-server's own control socket, if one is
+        // running, for approval and question waits. It never starts a server.
+        child.arguments = ["watch", "--json", "--codex-server"]
         // The Swift adapters use the standard home. Do not inherit arbitrary
         // provider, loader or shell overrides from the launching environment.
         child.environment = ["HOME": home.path, "OHMAI_WATCH_USAGE": "0", "OHMAI_APP_OBSERVER": "1"]

@@ -54,7 +54,7 @@ private extension WatchSnapshot.Session {
         guard evidence <= now, (since ?? evidence) <= evidence else { return nil }
         let state: Activity
         switch (agent, activity, turn) {
-        case (.claude, "waiting", _), (.pi, "waiting", _):
+        case (.claude, "waiting", _), (.pi, "waiting", _), (.codex, "waiting", _):
             guard since != nil else { return nil }
             state = .waiting
         case (.claude, "working", _), (.pi, "working", _), (.codex, "unknown", "open"):
@@ -150,6 +150,11 @@ private extension WatchSnapshot.Session {
         if agent == .codex {
             let key = SessionKey(agent: .codex, sessionId: id, pid: 0)
             if liveness == "exited" { return .exited(key) }
+            // An approval or question, from Codex's own app-server (`--codex-server`).
+            if activity == "waiting", liveness == "alive", turn == "open" || turn == "unknown" {
+                return .observe(SessionObservation(
+                    key: key, observed: .waiting, at: now, since: since ?? evidence, evidence: evidence, project: cwd))
+            }
             switch turn {
             case "open" where liveness == "alive":
                 return .observe(SessionObservation(

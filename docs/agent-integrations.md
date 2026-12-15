@@ -409,7 +409,7 @@ What this means for ohmai:
 - **Turns:** `task_started` opens and `task_complete` / `turn_aborted` closes. Turn payloads carry `turn_id` and `root_turn_id`; the adapter only counts open turns.
 - **No pid in the rollout.** Liveness is found by looking for a process named `codex` with the rollout open (libproc). If no `codex` runs at all, any open turn is dead. If one runs but doesn't hold the file, liveness is unknown and the quiet limit decides.
 - **Verified with a real `codex exec` (2026-11-14, 0.169.0, ~3K tokens):** `codex` holds its rollout file open for the whole turn, so the precise path applies. ohmai showed the session as busy ~3 s after start (FSEvents latency) and released it ~0.6 s after `task_complete` / process exit.
-- **Approval waits aren't persisted**, so a Codex turn waiting on approval looks busy. The quiet limit bounds it. Optional Codex hooks (`PermissionRequest`) could mark it waiting later.
+- **Approval waits aren't persisted**, so from rollouts alone a Codex turn waiting on approval looks busy. Since 2026-12-15 the app's observer also listens on the Codex app-server's control socket (Codex 0.177.4 runs one for every loaded thread, linked from `~/.codex/app-server-control/app-server-control.sock`). A `thread/status/changed` with `activeFlags` `waitingOnApproval` or `waitingOnUserInput` marks the thread waiting, from when the notification arrived; any other status, or `thread/closed`, clears it, and the rollout's own reading (working, or idle for an open conversation) comes back. No hooks or approval in Codex are needed. Without a server running, rollouts alone apply, as before.
 - Older rollouts (2025) are `.json`, not `.jsonl`, and are ignored for activity.
 
 ### pi 1.5.2 (installed, no provider connected)

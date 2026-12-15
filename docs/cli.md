@@ -90,7 +90,7 @@ Use [agent integration notes](agent-integrations.md) and [sanitized Swift fixtur
 
 ## Evaluate Mac integration
 
-The release script embeds a signed, universal `ohmai-observer` in `Contents/MacOS`. The app launches it directly with `watch --json`, the standard home, `OHMAI_APP_OBSERVER=1` and `OHMAI_WATCH_USAGE=0`. The app keeps its existing Swift importer and ledger. There is no PATH lookup, external CLI installation, socket connection or daemon. A plain Xcode build without the binary uses the Swift adapters.
+The release script embeds a signed, universal `ohmai-observer` in `Contents/MacOS`. The app launches it directly with `watch --json --codex-server`, the standard home, `OHMAI_APP_OBSERVER=1` and `OHMAI_WATCH_USAGE=0`. The app keeps its existing Swift importer and ledger. There is no PATH lookup, external CLI installation or daemon. The only socket is the Codex app-server's own control socket (`~/.codex/app-server-control/app-server-control.sock`), when Codex is running one: the observer connects as a client for approval and question waits (2026-12-15), never starts a server, and reads only thread ids and status flags. Over a minute against a real Codex 0.177.4 it used the same CPU as without (0.17 s) and about 0.3 MB more memory. A plain Xcode build without the binary uses the Swift adapters.
 
 `OhmaiObserver.WatchClient` decodes v1 live snapshots off the main actor. A sequence-zero snapshot followed by readiness establishes the initial state. Updates replace the entire state. Metadata includes the working directory for the menu. Heartbeats establish responsiveness only. A sequence gap, malformed frame, EOF, 15 seconds of silence, a line over 8 MiB or overflow of the four-frame queue invalidates the stream. No raw child output is logged.
 
