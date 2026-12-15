@@ -2,9 +2,9 @@ import AppKit
 import OhmaiAdapterSupport
 import OhmaiCore
 
-/// Brings forward the app that shows a session's terminal. The app only, not the tab:
-/// selecting the exact tab needs each terminal's own scripting, and is a later step.
-@MainActor
+/// Brings forward the app that shows a session's terminal. In tmux it also switches the
+/// most recently used attached client to the session's pane. It doesn't pick the app's
+/// tab or window: that needs each terminal's own scripting.
 enum TerminalFocus {
     /// Background servers that run shells for an app with another bundle ID.
     /// Rex runs its terminals under "Rex Server", in Rex's support folder.
@@ -18,21 +18,40 @@ enum TerminalFocus {
 
     /// Activates the session's terminal app. False when none was found (the process is
     /// gone, or it runs in tmux with no client attached).
-    @discardableResult
-    static func focus(_ key: SessionKey) -> Bool {
+    @MainActor
+    static func focus(_ key: SessionKey) async -> Bool {
         guard canFocus(key) else { return false }
-        let table = DarwinProcessTable()
-        guard let app = TerminalHost.find(for: key.pid, in: table, resolve: app(for:)) else { return false }
+        let pid = key.pid
+        // tmux runs as a child process: keep it off the main thread.
+        guard let appPid = await Task.detached(operation: { locate(pid) }).value,
+              let app = NSRunningApplication(processIdentifier: appPid) else { return false }
         NSApp.yieldActivation(to: app)
         return app.activate()
     }
 
-    private static func app(for pid: Int32) -> NSRunningApplication? {
-        guard let running = NSRunningApplication(processIdentifier: pid),
-              running.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
-        if running.activationPolicy == .regular { return running }
+    /// The pid of the app to activate, after switching tmux to the pane when it's in one.
+    private static func locate(_ pid: Int32) -> Int32? {
+        let table = DarwinProcessTable()
+        if let found = Tmux.locate(pid, in: table), let runner = TmuxProcess(server: found.server) {
+            let tmux = Tmux(runner: runner)
+            if let pane = tmux.pane(server: found.server, panePid: found.panePid) {
+                for client in tmux.clients() {
+                    guard let app = TerminalHost.find(for: client.pid, in: table, resolve: appPid(for:)) else { continue }
+                    tmux.show(pane: pane, on: client)
+                    return app
+                }
+                return nil
+            }
+        }
+        return TerminalHost.find(for: pid, in: table, resolve: appPid(for:))
+    }
+
+    private static func appPid(for pid: Int32) -> Int32? {
+        guard pid != ProcessInfo.processInfo.processIdentifier,
+              let running = NSRunningApplication(processIdentifier: pid) else { return nil }
+        if running.activationPolicy == .regular { return pid }
         if let id = running.bundleIdentifier, let appID = appForServer[id] {
-            return NSRunningApplication.runningApplications(withBundleIdentifier: appID).first
+            return NSRunningApplication.runningApplications(withBundleIdentifier: appID).first?.processIdentifier
         }
         return nil
     }

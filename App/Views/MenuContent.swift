@@ -119,8 +119,11 @@ struct MenuContent: View {
     private func focusAction(for row: SessionRow) -> (() -> Void)? {
         if case .ended = row.condition { return nil }
         guard TerminalFocus.canFocus(row.key) else { return nil }
+        let key = row.key
         return {
-            if TerminalFocus.focus(row.key) { dismiss() } else { NSSound.beep() }
+            Task { @MainActor in
+                if await TerminalFocus.focus(key) { dismiss() } else { NSSound.beep() }
+            }
         }
     }
 
