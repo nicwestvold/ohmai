@@ -226,13 +226,26 @@ private struct SessionRowView: View {
     }
 
     private var help: String {
-        switch row.condition {
+        let state = switch row.condition {
         case .current:
             row.observed == .quiet ? "Busy, but no sign of work for a while" : ""
         case .unconfirmed:
             "Can't check this session right now. Last seen \(Self.describe(row.observed))."
         case .ended:
             "Was \(Self.describe(row.observed)) when it ended."
+        }
+        return ([state] + Self.earlier(row.history)).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// "Earlier:" then the latest few states, newest first: "Needs you 40m, until 3:10 PM".
+    static func earlier(_ history: [SessionRow.Transition], limit: Int = 4) -> [String] {
+        guard !history.isEmpty else { return [] }
+        return ["Earlier:"] + history.suffix(limit).reversed().map { t in
+            let minutes = Int(t.until.timeIntervalSince(t.since) / 60)
+            let span = minutes < 1 ? "under a minute" : compact(t.until.timeIntervalSince(t.since))
+            let name = describe(t.observed)
+            let until = t.until.formatted(date: .omitted, time: .shortened)
+            return "\(name.prefix(1).uppercased() + name.dropFirst()) \(span), until \(until)"
         }
     }
 

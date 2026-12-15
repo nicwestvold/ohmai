@@ -29,6 +29,16 @@ public struct SessionRow: Sendable, Equatable {
         case notObserved
     }
 
+    /// A state the session was in before, so a glance can say what changed while you were away.
+    public struct Transition: Sendable, Equatable {
+        public let observed: Observed
+        public let since: Date
+        public let until: Date
+    }
+
+    /// Earlier states kept per row: enough for an afternoon, never a log.
+    public static let historyLimit = 8
+
     public let key: SessionKey
     public internal(set) var observed: Observed
     /// When `observed` began.
@@ -42,6 +52,19 @@ public struct SessionRow: Sendable, Equatable {
     public internal(set) var project: String?
     /// Rows no source will report again are kept until then, then dropped.
     public internal(set) var heldUntil: Date?
+    /// Earlier states, oldest first, at most `historyLimit`. In memory only.
+    public internal(set) var history: [Transition] = []
+
+    /// Moves to a new state, keeping the one it leaves in `history`.
+    mutating func change(to observed: Observed, since: Date) {
+        let until = max(self.since, since)
+        if until > self.since {
+            history.append(Transition(observed: self.observed, since: self.since, until: until))
+            if history.count > Self.historyLimit { history.removeFirst(history.count - Self.historyLimit) }
+        }
+        self.observed = observed
+        self.since = since
+    }
 
     public var isCurrent: Bool { condition == .current }
     public var hasEnded: Bool {
@@ -139,8 +162,7 @@ public struct SessionRegistry: Sendable, Equatable {
         if row.observed == observation.observed {
             row.since = min(row.since, since)
         } else {
-            row.observed = observation.observed
-            row.since = since
+            row.change(to: observation.observed, since: since)
         }
         if row.condition != .current {
             row.condition = .current
@@ -230,8 +252,7 @@ public struct SessionRegistry: Sendable, Equatable {
     private mutating func hold(_ key: SessionKey, as observed: SessionRow.Observed, now: Date) {
         guard var row = rowsByKey[key], !Self.isEnded(row) else { return }
         if row.observed != observed {
-            row.observed = observed
-            row.since = observed == .quiet ? (row.lastEvidenceAt ?? row.lastObservedAt) : now
+            row.change(to: observed, since: observed == .quiet ? (row.lastEvidenceAt ?? row.lastObservedAt) : now)
         }
         row.condition = .current
         row.conditionSince = now

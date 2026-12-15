@@ -201,6 +201,40 @@ struct SessionRegistryTests {
         #expect(registry.rows.map(\.key.sessionId) == ["wait", "work1", "work2", "quiet", "done", "lost", "gone"])
     }
 
+    @Test func historyRecordsWhatChangedWhileAway() throws {
+        var registry = SessionRegistry()
+        registry.observe(seen(.working, at: t0, since: t0), now: t0)
+        let asked = t0.plus(minutes: 120)
+        registry.observe(seen(.waiting, at: asked, since: asked), now: asked)
+        let answered = t0.plus(minutes: 160)
+        registry.observe(seen(.working, at: answered, since: answered), now: answered)
+        let row = try #require(registry.rows.first)
+        #expect(row.observed == .working && row.since == answered)
+        #expect(row.history == [
+            .init(observed: .working, since: t0, until: asked),
+            .init(observed: .waiting, since: asked, until: answered),
+        ])
+        // The same state again adds nothing.
+        registry.observe(seen(.working, at: answered.plus(minutes: 1)), now: answered.plus(minutes: 1))
+        #expect(registry.rows.first?.history.count == 2)
+    }
+
+    @Test func historyIsBoundedAndSkipsEmptySpans() throws {
+        var registry = SessionRegistry()
+        var time = t0
+        registry.observe(seen(.working, at: time, since: time), now: time)
+        for step in 1...20 {
+            time = t0.plus(minutes: Double(step))
+            registry.observe(seen(step.isMultiple(of: 2) ? .working : .waiting, at: time, since: time), now: time)
+        }
+        let row = try #require(registry.rows.first)
+        #expect(row.history.count == SessionRow.historyLimit)
+        #expect(row.history.last?.until == time)
+        // A new state the agent dates before the current one began adds no span.
+        registry.observe(seen(.idle, at: time.plus(minutes: 1), since: time.plus(minutes: -5)), now: time.plus(minutes: 1))
+        #expect(registry.rows.first?.history.last?.until == time)
+    }
+
     @Test func endedRowsAreBounded() {
         var registry = SessionRegistry()
         for i in 0..<(SessionRegistry.maxEnded + 5) {
