@@ -92,6 +92,14 @@ fn table(report: &Report) -> String {
     if report.total.unpriced_tokens > 0 {
         out.push_str("Some tokens have no known price. + marks a lower bound.\n");
     }
+    if report.total.no_published_price_tokens > 0 {
+        writeln!(
+            out,
+            "{} tokens are from models with no published price, counted as $0.",
+            report.total.no_published_price_tokens
+        )
+        .unwrap();
+    }
     out
 }
 

@@ -12,10 +12,13 @@ public struct PriceTable: Sendable, Equatable {
         public let cacheWrite1h: Double
         /// Higher rates for a whole request whose input exceeds a threshold (OpenAI's long context).
         public let longContext: LongContext?
+        /// The provider publishes no price (OpenAI's `codex-auto-review`): counted as $0, and
+        /// its tokens are reported separately so the UI can say so.
+        public let noPublishedPrice: Bool
 
         public init(
             input: Double, output: Double, cacheRead: Double? = nil, cacheWrite5m: Double? = nil,
-            cacheWrite1h: Double? = nil, longContext: LongContext? = nil
+            cacheWrite1h: Double? = nil, longContext: LongContext? = nil, noPublishedPrice: Bool = false
         ) {
             self.input = input
             self.output = output
@@ -23,9 +26,12 @@ public struct PriceTable: Sendable, Equatable {
             self.cacheWrite5m = cacheWrite5m ?? input * 1.25
             self.cacheWrite1h = cacheWrite1h ?? input * 2
             self.longContext = longContext
+            self.noPublishedPrice = noPublishedPrice
         }
 
-        private enum CodingKeys: String, CodingKey { case input, output, cacheRead, cacheWrite5m, cacheWrite1h, longContext }
+        private enum CodingKeys: String, CodingKey {
+            case input, output, cacheRead, cacheWrite5m, cacheWrite1h, longContext, noPublishedPrice
+        }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -35,7 +41,8 @@ public struct PriceTable: Sendable, Equatable {
                 cacheRead: try c.decodeIfPresent(Double.self, forKey: .cacheRead),
                 cacheWrite5m: try c.decodeIfPresent(Double.self, forKey: .cacheWrite5m),
                 cacheWrite1h: try c.decodeIfPresent(Double.self, forKey: .cacheWrite1h),
-                longContext: try c.decodeIfPresent(LongContext.self, forKey: .longContext))
+                longContext: try c.decodeIfPresent(LongContext.self, forKey: .longContext),
+                noPublishedPrice: try c.decodeIfPresent(Bool.self, forKey: .noPublishedPrice) ?? false)
         }
 
         /// The rates for one request: the long-context tier once its input (uncached, cached
@@ -130,6 +137,7 @@ public struct PriceTable: Sendable, Equatable {
             + Double(record.cacheRead) * rate.cacheRead
             + Double(record.cacheWrite5m) * rate.cacheWrite5m
             + Double(record.cacheWrite1h) * rate.cacheWrite1h) * perToken
-        return UsageTotals(tokens: record.totalTokens, cost: cost)
+        return UsageTotals(
+            tokens: record.totalTokens, cost: cost, noPublishedPriceTokens: p.noPublishedPrice ? record.totalTokens : 0)
     }
 }

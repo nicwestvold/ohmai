@@ -53,17 +53,23 @@ public struct UsageTotals: Sendable, Equatable {
     public var cost: Double = 0
     /// Tokens from models with no known price.
     public var unpricedTokens: Int = 0
+    /// Tokens from models whose provider publishes no price, counted in `cost` as $0.
+    /// Priced, so they don't make `cost` partial, but the UI calls them out.
+    public var noPublishedPriceTokens: Int = 0
 
-    public init(tokens: Int = 0, cost: Double = 0, unpricedTokens: Int = 0) {
+    public init(tokens: Int = 0, cost: Double = 0, unpricedTokens: Int = 0, noPublishedPriceTokens: Int = 0) {
         self.tokens = tokens
         self.cost = cost
         self.unpricedTokens = unpricedTokens
+        self.noPublishedPriceTokens = noPublishedPriceTokens
     }
 
     /// True when every token has a price, so `cost` is a complete estimate.
     public var fullyPriced: Bool { unpricedTokens == 0 }
 
     public static func + (a: Self, b: Self) -> Self {
-        Self(tokens: a.tokens + b.tokens, cost: a.cost + b.cost, unpricedTokens: a.unpricedTokens + b.unpricedTokens)
+        Self(
+            tokens: a.tokens + b.tokens, cost: a.cost + b.cost, unpricedTokens: a.unpricedTokens + b.unpricedTokens,
+            noPublishedPriceTokens: a.noPublishedPriceTokens + b.noPublishedPriceTokens)
     }
 }

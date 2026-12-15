@@ -173,16 +173,27 @@ fn oversized_and_bad_records_are_partial_and_do_not_hide_good_records() {
         )
         .unwrap();
     }
+    // No published price: $0, so it adds no unpriced tokens, but it is counted apart.
+    writeln!(
+        f,
+        "{}",
+        serde_json::json!({"type":"assistant","timestamp":1609459200000i64,
+        "message":{"id":"review","model":"codex-auto-review","usage":{"input_tokens":30}}})
+    )
+    .unwrap();
     drop(f);
     for _ in 0..2 {
         let result = report(home, SINCE, true);
-        assert_eq!(result["total"]["responses"], 1);
+        assert_eq!(result["total"]["responses"], 2);
         assert_eq!(result["total"]["unpriced_tokens"], 20);
+        assert_eq!(result["total"]["no_published_price_tokens"], 30);
+        assert_eq!(result["total"]["known_cost_usd"], 0.0);
         assert!(result["total"]["cost_usd"].is_null());
     }
     let text = cli(home).arg("usage").args(SINCE).output().unwrap();
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("unpriced") && text.contains("lower bound"));
+    assert!(text.contains("30 tokens are from models with no published price, counted as $0."));
 }
 
 #[test]

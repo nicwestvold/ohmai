@@ -1,7 +1,7 @@
 {
   "version": 1,
   "asOf": "2026-12-14",
-  "source": "First-party API list prices, Standard tier, USD per million tokens. Anthropic (claude-*, as of 2026-11-03): cache writes 1.25x input (5-minute) and 2x input (1-hour), cache reads 0.1x input unless listed; Haiku 5.5 at its up-to-100K-prompt tier. OpenAI (gpt-*, developers.openai.com/api/docs/pricing, read 2026-12-14): cached input is cacheRead; 30-minute and 12-hour cache writes are cacheWrite5m and cacheWrite1h; longContext applies to a whole request whose input exceeds `above` tokens. gpt-5.3-codex lists no cache-write price, so writes are billed as input. codex-auto-review has no published price.",
+  "source": "First-party API list prices, Standard tier, USD per million tokens. Anthropic (claude-*, as of 2026-11-03): cache writes 1.25x input (5-minute) and 2x input (1-hour), cache reads 0.1x input unless listed; Haiku 5.5 at its up-to-100K-prompt tier. OpenAI (gpt-*, developers.openai.com/api/docs/pricing, read 2026-12-14): cached input is cacheRead; 30-minute and 12-hour cache writes are cacheWrite5m and cacheWrite1h; longContext applies to a whole request whose input exceeds `above` tokens. gpt-5.3-codex lists no cache-write price, so writes are billed as input. codex-auto-review has no published price: noPublishedPrice counts it as $0 and the UI calls those tokens out.",
   "models": {
     "claude-fable-5-2":  { "input": 8.0,  "output": 40.0, "cacheRead": 0.20 },
     "claude-mythos-5-2": { "input": 8.0,  "output": 40.0, "cacheRead": 0.20 },
@@ -27,6 +27,7 @@
       "input": 2.0, "output": 10.0, "cacheRead": 0.10, "cacheWrite5m": 2.50, "cacheWrite1h": 5.0,
       "longContext": { "above": 272000, "input": 4.0, "output": 15.0, "cacheRead": 0.20, "cacheWrite5m": 5.0, "cacheWrite1h": 10.0 }
     },
-    "gpt-5.3-codex": { "input": 1.75, "output": 14.0, "cacheRead": 0.175, "cacheWrite5m": 1.75, "cacheWrite1h": 1.75 }
+    "gpt-5.3-codex": { "input": 1.75, "output": 14.0, "cacheRead": 0.175, "cacheWrite5m": 1.75, "cacheWrite1h": 1.75 },
+    "codex-auto-review": { "input": 0, "output": 0, "noPublishedPrice": true }
   }
 }

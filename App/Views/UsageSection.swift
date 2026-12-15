@@ -97,6 +97,7 @@ struct UsageSection: View {
             "Bars: the solid fill is this month so far, the light bar behind it is last month's total, and the tick marks where last month stood on the same day.",
             "Daily chart: this month's days over a soft area for last month's, day by day.",
             "Models without a known price are counted in tokens and left out of the dollar total.",
+            "Models whose provider publishes no price, such as Codex's auto-review, count as $0. Hover an agent to see their tokens.",
         ]
         if c.partialHistory {
             lines.append("Last month is incomplete: older transcripts were already deleted. ohmai keeps its own copy from now on.")
@@ -225,6 +226,9 @@ private struct AgentMeter: View {
         }
         if !row.thisMonth.fullyPriced {
             lines.append("\(Format.tokens(row.thisMonth.unpricedTokens)) tokens from models without a known price")
+        }
+        if row.thisMonth.noPublishedPriceTokens > 0 {
+            lines.append("\(Format.tokens(row.thisMonth.noPublishedPriceTokens)) tokens from models with no published price, counted as $0")
         }
         return lines.joined(separator: "\n")
     }

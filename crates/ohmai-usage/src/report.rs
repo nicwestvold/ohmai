@@ -39,6 +39,9 @@ struct Price {
     cache_write5m: Option<f64>,
     cache_write1h: Option<f64>,
     long_context: Option<LongContext>,
+    /// The provider publishes no price (OpenAI's `codex-auto-review`): $0, reported apart.
+    #[serde(default)]
+    no_published_price: bool,
 }
 
 /// Higher rates for a whole request whose input exceeds `above` tokens (OpenAI's long
@@ -127,10 +130,12 @@ pub struct Totals {
     pub known_cost_usd: f64,
     pub cost_usd: Option<f64>,
     pub unpriced_tokens: i64,
+    /// Tokens from models with no published price, counted in the cost as $0.
+    pub no_published_price_tokens: i64,
 }
 
 impl Totals {
-    fn add(&mut self, count: i64, counts: [i64; 6], cost: Option<f64>) -> Result<()> {
+    fn add(&mut self, count: i64, counts: [i64; 6], cost: Option<f64>, free: bool) -> Result<()> {
         let [input, output, read, short, long, reasoning] = counts;
         let tokens = counts[..5]
             .iter()
@@ -155,6 +160,9 @@ impl Totals {
             }
         } else {
             self.unpriced_tokens += tokens;
+        }
+        if free {
+            self.no_published_price_tokens += tokens;
         }
         self.cost_usd = (self.unpriced_tokens == 0).then_some(self.known_cost_usd);
         Ok(())
@@ -231,8 +239,9 @@ pub(crate) fn summarize(
             ];
             let recorded: Option<f64> = row.get(7)?;
             let [input, output, read, short, long, _] = counts;
-            let cost = recorded
-                .or_else(|| Some(prices.get(&name)?.cost([input, output, read, short, long])));
+            let price = prices.get(&name);
+            let cost = recorded.or_else(|| Some(price?.cost([input, output, read, short, long])));
+            let free = recorded.is_none() && price.is_some_and(|p| p.no_published_price);
             let key = if query.by_model {
                 name
             } else {
@@ -241,8 +250,8 @@ pub(crate) fn summarize(
             groups
                 .entry(key)
                 .or_default()
-                .add(responses, counts, cost)?;
-            total.add(responses, counts, cost)?;
+                .add(responses, counts, cost, free)?;
+            total.add(responses, counts, cost, free)?;
         }
     }
     Ok(Report {
@@ -307,6 +316,18 @@ mod tests {
         assert!(prices.get("claude-sonnet-4-6-20260101").is_some());
         assert!(prices.get("anthropic.claude-opus-5-5").is_some());
         assert!(prices.get("gpt-6.3-astra-2026-12").is_none());
-        assert!(prices.get("codex-auto-review").is_none());
+        assert!(prices.get("gpt-unknown").is_none());
+    }
+
+    #[test]
+    fn no_published_price_is_zero_and_flagged() {
+        let prices = bundled();
+        let review = prices.get("codex-auto-review").unwrap();
+        assert!(review.no_published_price);
+        assert_eq!(
+            review.cost([1_000_000, 1_000_000, 1_000_000, 1_000_000, 0]),
+            0.0
+        );
+        assert!(!prices.get("gpt-6.3-astra").unwrap().no_published_price);
     }
 }

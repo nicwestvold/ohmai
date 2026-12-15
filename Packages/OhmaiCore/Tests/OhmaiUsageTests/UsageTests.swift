@@ -80,9 +80,17 @@ struct PriceTableTests {
     }
 
     @Test func unknownModelIsUnpricedNotZero() {
-        let t = table.totals(for: record(model: "codex-auto-review", input: 500, output: 500))
+        let t = table.totals(for: record(model: "gpt-unknown", input: 500, output: 500))
         #expect(t.unpricedTokens == 1000)
         #expect(!t.fullyPriced)
+    }
+
+    @Test func noPublishedPriceIsZeroAndCalledOut() {
+        let t = table.totals(for: record(model: "codex-auto-review", input: 500, output: 500, cacheRead: 1_000))
+        #expect(t.cost == 0)
+        #expect(t.fullyPriced)
+        #expect(t.noPublishedPriceTokens == 2_000)
+        #expect(table.totals(for: record(model: "gpt-6.3-astra", input: 500)).noPublishedPriceTokens == 0)
     }
 }
 
@@ -159,6 +167,18 @@ struct MonthComparisonTests {
         let row = MonthComparison.build(daily: daily, today: day(2026, 11, 14), historyStart: day(2026, 1, 1), calendar: cal).rows[0]
         #expect(row.basis == .tokens)
         #expect(row.change == 0.5)
+    }
+
+    @Test func noPublishedPriceKeepsTheRowOnCost() {
+        let daily = [
+            usage(.codex, day(2026, 11, 2), cost: 10),
+            DailyUsage(agent: .codex, day: day(2026, 11, 3), totals: UsageTotals(tokens: 300, noPublishedPriceTokens: 300)),
+            usage(.codex, day(2026, 10, 2), cost: 5),
+        ]
+        let row = MonthComparison.build(daily: daily, today: day(2026, 11, 14), historyStart: day(2026, 1, 1), calendar: cal).rows[0]
+        #expect(row.basis == .cost)
+        #expect(row.thisMonth.noPublishedPriceTokens == 300)
+        #expect(row.change == 1)
     }
 
     @Test func totalStaysOnCostWhenOneAgentIsUnpriced() {
