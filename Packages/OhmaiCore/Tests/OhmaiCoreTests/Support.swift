@@ -3,8 +3,14 @@ import Foundation
 
 let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-func key(_ id: String = "s1", agent: Agent = .claude, pid: Int32 = 100) -> SessionKey {
-    SessionKey(agent: agent, sessionId: id, pid: pid)
+/// One status file per process means one conversation per pid, so by default each
+/// conversation gets its own pid, derived from its id. Pass `pid` to share one.
+func key(_ id: String = "s1", agent: Agent = .claude, pid: Int32? = nil) -> SessionKey {
+    SessionKey(agent: agent, sessionId: id, pid: pid ?? defaultPid(id))
+}
+
+func defaultPid(_ id: String) -> Int32 {
+    1000 + Int32(id.unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value } % 90_000)
 }
 
 func busyLease(_ id: String = "s1", at: Date = t0) -> Lease {

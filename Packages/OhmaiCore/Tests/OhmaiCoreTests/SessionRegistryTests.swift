@@ -4,7 +4,7 @@ import Testing
 
 private func seen(
     _ observed: SessionRow.Observed, _ id: String = "s1", at: Date, since: Date? = nil,
-    evidence: Date? = nil, pid: Int32 = 100, agent: Agent = .claude, project: String? = nil
+    evidence: Date? = nil, pid: Int32? = nil, agent: Agent = .claude, project: String? = nil
 ) -> SessionObservation {
     SessionObservation(
         key: key(id, agent: agent, pid: pid), observed: observed, at: at, since: since,
@@ -130,11 +130,11 @@ struct SessionRegistryTests {
     @Test func aCompleteReportEndsWhatItNoLongerLists() {
         var registry = SessionRegistry()
         registry.observe(seen(.working, "a", at: t0), now: t0)
-        registry.observe(seen(.working, "b", at: t0), now: t0)
+        registry.observe(seen(.working, "b", at: t0, pid: 101), now: t0)
         registry.observe(seen(.working, "c", at: t0, agent: .pi), now: t0)
         registry.reconcile(agent: .claude, present: [key("a")], reason: .exited, now: t0.plus(minutes: 1))
         #expect(registry.rowsByKey[key("a")]!.condition == .current)
-        #expect(registry.rowsByKey[key("b")]!.condition == .ended(.exited))
+        #expect(registry.rowsByKey[key("b", pid: 101)]!.condition == .ended(.exited))
         #expect(registry.rowsByKey[key("c", agent: .pi)]!.condition == .current)
     }
 
@@ -147,11 +147,28 @@ struct SessionRegistryTests {
 
     @Test func aReusedPidIsANewSession() {
         var registry = SessionRegistry()
-        registry.observe(seen(.working, "old", at: t0), now: t0)
+        registry.observe(seen(.working, "old", at: t0, pid: 100), now: t0)
         registry.reconcile(agent: .claude, present: [], reason: .exited, now: t0.plus(minutes: 1))
-        registry.observe(seen(.working, "new", at: t0.plus(minutes: 2)), now: t0.plus(minutes: 2))
-        #expect(registry.rowsByKey[key("old")]!.condition == .ended(.exited))
-        #expect(registry.rowsByKey[key("new")]!.since == t0.plus(minutes: 2))
+        registry.observe(seen(.working, "new", at: t0.plus(minutes: 2), pid: 100), now: t0.plus(minutes: 2))
+        // The old process had exited: its row stays, it was not replaced.
+        #expect(registry.rowsByKey[key("old", pid: 100)]!.condition == .ended(.exited))
+        #expect(registry.rowsByKey[key("new", pid: 100)]!.since == t0.plus(minutes: 2))
+    }
+
+    @Test func aNewConversationInTheSameProcessReplacesTheRow() {
+        var registry = SessionRegistry()
+        registry.observe(seen(.waiting, "before", at: t0, pid: 100), now: t0)
+        // `/clear`: the same process's status file now names another conversation.
+        let later = t0.plus(minutes: 1)
+        registry.withBatch {
+            $0.observe(seen(.idle, "after", at: later, pid: 100), now: later)
+            $0.reconcile(agent: .claude, present: [key("after", pid: 100)], reason: .exited, now: later)
+        }
+        #expect(registry.rows.map(\.key) == [key("after", pid: 100)])
+        // Another process, or another agent, with its own pid is untouched.
+        registry.observe(seen(.working, "other", at: later, pid: 101), now: later)
+        registry.observe(seen(.working, "pi", at: later, pid: 100, agent: .pi), now: later)
+        #expect(registry.rows.count == 3)
     }
 
     @Test func goneReasonsFromTheAdapters() {

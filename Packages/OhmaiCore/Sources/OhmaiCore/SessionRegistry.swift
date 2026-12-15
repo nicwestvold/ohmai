@@ -151,6 +151,7 @@ public struct SessionRegistry: Sendable, Equatable {
         guard var row = rowsByKey[key], !Self.isEnded(row) else {
             // A reading from before the end can't bring a session back.
             if let ended = rowsByKey[key], at < ended.conditionSince { return }
+            replaceConversations(of: key)
             rowsByKey[key] = SessionRow(
                 key: key, observed: observation.observed, since: since, condition: .current,
                 conditionSince: at, lastObservedAt: at, lastEvidenceAt: evidence,
@@ -238,6 +239,19 @@ public struct SessionRegistry: Sendable, Equatable {
     ) {
         for key in rowsByKey.keys where key.agent == agent && !present.contains(key) {
             end(key, reason: reason, now: now)
+        }
+    }
+
+    /// Claude's `/clear` and `/resume`, and pi's `/new`, `/resume` and `/fork`, start another
+    /// conversation in the same process. One status file per process means one conversation
+    /// per process at a time, so the old row was replaced, not exited. A row that already
+    /// ended stays: its process was gone, and a new one reusing the pid is someone else.
+    /// Codex keys carry no pid.
+    private mutating func replaceConversations(of key: SessionKey) {
+        guard key.pid > 0 else { return }
+        for (other, row) in rowsByKey
+        where other.agent == key.agent && other.pid == key.pid && other.sessionId != key.sessionId && !row.hasEnded {
+            rowsByKey[other] = nil
         }
     }
 

@@ -426,10 +426,20 @@ What this means for ohmai:
 
 ### pi 1.5.2: ohmai's extension, verified end to end (2026-11-14)
 
-- ohmai ships its own extension (`Packages/OhmaiCore/Sources/OhmaiPiAdapter/Resources/ohmai.ts`). It writes `~/Library/Application Support/ohmai/pi/<pid>.json` (format `v: 1`: pid, processStart, startedAt, status, statusUpdatedAt, sessionId, sessionFile, cwd) on `session_start`, `agent_start`, `ui_prompt_start` / `ui_prompt_end` and `agent_settled`, and deletes it on `session_shutdown`. Atomic writes (tmp + rename). No timers, no network.
+- ohmai ships its own extension (`Packages/OhmaiCore/Sources/OhmaiPiAdapter/Resources/ohmai.ts`). It writes `~/Library/Application Support/ohmai/pi/<pid>.json` (format `v: 1`: pid, processStart, startedAt, status, statusUpdatedAt, sessionId, sessionFile, cwd) on `session_start`, `agent_start`, `ui_prompt_start` / `ui_prompt_end` and `agent_settled`, and deletes it on `session_shutdown` when pi quits. Atomic writes (tmp + rename). No timers, no network. Since extension version 2, a shutdown that replaces the session in the same process (`reload`, `new`, `resume`, `fork`) leaves the file, marked idle, for the next `session_start` to overwrite.
 - **Verified with a real prompt** (`pi -p -e ohmai.ts`, Anthropic auth): the file went `busy` and ohmai took an assertion within 0.5s; on exit the file was removed and the assertion released.
 - `agent_start` and `agent_settled` fire as documented in print mode. `ui_prompt_*` (waiting) is covered by unit tests only so far.
 - pi reads the same per-process status files as Claude through the shared `StatusRecordScanner`: pid liveness with the recorded process start, and the quiet limit uses the `sessionFile` modification time.
+
+## Session identity across resume, clear and fork (2026-12-14)
+
+What ohmai keys a session on, and what survives when the user switches conversations. A row in the menu is keyed by agent, conversation id and, for Claude and pi, the pid.
+
+- **Codex 0.177.4 (checked on a real install, metadata only).** `codex resume <id>` keeps the thread id and appends to the original rollout, in the folder of the day it started. The terminal `codex` processes are clients: a `codex app-server` process holds the rollout of every loaded thread open for writing, idle ones included, so a held rollout is an open conversation and its pid is the server's, never the terminal's. Auto-review runs as its own thread with its own rollout, marked by `parent_thread_id` and `thread_source: "guardian_review"`; ohmai skips those. Open: how long the server keeps a thread loaded after its last client exits.
+- **Claude Code (from the documented hooks).** `/clear` and `/resume` end one conversation and start another in the same process (`SessionEnd` reason `clear` / `resume`, then `SessionStart`), so `sessions/<pid>.json` names a new `sessionId` under the same pid. `claude --resume <id>` in a new process keeps the id, so one conversation can be live in two processes.
+- **pi 1.10.0 (from its type definitions).** `session_shutdown` carries `reason: "quit" | "reload" | "new" | "resume" | "fork"` and, on a replacement, `targetSessionFile`. Everything but `quit` continues in the same process.
+
+**What ohmai does with it.** One status file per process means one conversation per pid at a time. So when a Claude or pi process's file names a new conversation, its old row is replaced, not shown as exited. A row that has already ended stays: its process was gone, and a later process with the same pid is someone else. Codex rows have no pid in their key, so a resumed thread keeps its row.
 
 ## Open questions
 
