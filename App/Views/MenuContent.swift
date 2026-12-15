@@ -4,6 +4,8 @@ import SwiftUI
 struct MenuContent: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
+    /// Whether the folded settled sessions are listed. Starts folded each launch.
+    @State private var showsSettled = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -97,7 +99,10 @@ struct MenuContent: View {
     private static let maxRows = 10
 
     private var running: some View {
-        let rows = model.registry.rows
+        // Settled sessions fold into one row once there are several, so they don't push
+        // the rest of the menu down.
+        let split = SettledSummary.split(model.registry.rows)
+        let rows = split.shown
         // Minute resolution: second-by-second counting is noise in a menu.
         return TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 2) {
@@ -110,6 +115,20 @@ struct MenuContent: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 24)
                         .padding(.top, 2)
+                }
+                if let summary = split.summary {
+                    SettledSummaryRow(summary: summary, expanded: showsSettled) { showsSettled.toggle() }
+                    if showsSettled {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(summary.rows, id: \.key) { row in
+                                    SettledLineView(row: row, now: context.date, onSelect: focusAction(for: row))
+                                }
+                            }
+                        }
+                        // About eight lines, then it scrolls.
+                        .frame(height: min(CGFloat(summary.rows.count) * SettledLineView.height, 8 * SettledLineView.height))
+                    }
                 }
             }
         }
@@ -219,15 +238,7 @@ private struct SessionRowView: View {
     /// stays readable and the agent's color stays recognizable.
     @ViewBuilder
     private var dot: some View {
-        if isSettled {
-            Circle().strokeBorder(row.key.agent.color, lineWidth: 1.5).frame(width: 8, height: 8)
-        } else {
-            Circle().fill(row.key.agent.color).frame(width: 8, height: 8)
-        }
-    }
-
-    private var isSettled: Bool {
-        !row.isCurrent || row.observed == .idle
+        SessionDot(color: row.key.agent.color, settled: row.isSettled)
     }
 
     private var project: String {
@@ -249,7 +260,9 @@ private struct SessionRowView: View {
         }
     }
 
-    private var label: String {
+    private var label: String { Self.label(for: row, now: now) }
+
+    static func label(for row: SessionRow, now: Date) -> String {
         let elapsed = Self.compact(now.timeIntervalSince(row.since))
         switch row.condition {
         case .ended(let reason):
@@ -293,6 +306,110 @@ private struct SessionRowView: View {
         if minutes < 1 { return "now" }
         if minutes < 60 { return "\(minutes)m" }
         let h = minutes / 60, m = minutes % 60
+        if h >= 24 { return "\(h / 24)d" }
         return m == 0 ? "\(h)h" : "\(h)h \(m)m"
+    }
+}
+
+/// A session's dot: the agent's color, solid while active, a ring once settled.
+private struct SessionDot: View {
+    let color: Color
+    let settled: Bool
+
+    var body: some View {
+        if settled {
+            Circle().strokeBorder(color, lineWidth: 1.5).frame(width: 8, height: 8)
+        } else {
+            Circle().fill(color).frame(width: 8, height: 8)
+        }
+    }
+}
+
+/// The settled sessions, folded: "11 done" over "grafana ×6, dotfiles, triage, +3".
+private struct SettledSummaryRow: View {
+    let summary: SettledSummary
+    let expanded: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 10) {
+                        SessionDot(color: summary.agent?.color ?? .secondary, settled: true)
+                        Text(summary.title).fontWeight(.medium)
+                    }
+                    Text(summary.projects)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.leading, 18)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background {
+                if hovering {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.08))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("\(summary.title): \(summary.projects)")
+        .accessibilityHint(expanded ? "Hides these sessions" : "Lists these sessions")
+    }
+}
+
+/// One settled session in the unfolded list: a single line.
+private struct SettledLineView: View {
+    static let height: CGFloat = 22
+    let row: SessionRow
+    let now: Date
+    let onSelect: (() -> Void)?
+    @State private var hovering = false
+
+    var body: some View {
+        if let onSelect {
+            Button(action: onSelect) { content }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        HStack(spacing: 10) {
+            SessionDot(color: row.key.agent.color, settled: true)
+            Text(project)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(SessionRowView.label(for: row, now: now))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 6)
+        .frame(height: Self.height)
+        .background {
+            if hovering {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.08))
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var project: String {
+        row.project.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Unknown project"
     }
 }
