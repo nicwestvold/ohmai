@@ -42,7 +42,8 @@ fn read(file: File) -> Option<Record> {
 
 fn session(record: Status) -> Session {
     let activity = match record.status.as_deref() {
-        Some("busy") => Activity::Working,
+        // 2.1.346+ reports `shell` while a command it started is running: still working.
+        Some("busy" | "shell") => Activity::Working,
         Some("idle") => Activity::Idle,
         Some("waiting") => Activity::Waiting,
         _ => Activity::Unknown,

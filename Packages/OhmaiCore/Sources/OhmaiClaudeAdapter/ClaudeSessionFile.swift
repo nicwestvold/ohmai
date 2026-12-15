@@ -39,7 +39,8 @@ public struct ClaudeSessionFile: Sendable, Equatable {
 
         let rawStatus = json["status"] as? String
         let status: Status = switch rawStatus {
-        case "busy": .busy
+        // 2.1.346+ reports `shell` while a command it started is running: still working.
+        case "busy", "shell": .busy
         case "idle": .idle
         case "waiting": .waiting
         default: .unknown(rawStatus)

@@ -41,7 +41,7 @@ Items marked **(unverified)** still need a hands-on check before an adapter depe
 
 | Agent | Activity source | Usage source |
 |---|---|---|
-| Claude Code | Watch `~/.claude/sessions/<pid>.json` (busy / idle / waiting) + pid liveness + transcript modification times. No hooks plugin in v1. | Transcripts, plus a statusline tee wrapper for limits |
+| Claude Code | Watch `~/.claude/sessions/<pid>.json` (busy / idle / waiting, and `shell` since 2.1.346) + pid liveness + transcript modification times. No hooks plugin in v1. | Transcripts, plus a statusline tee wrapper for limits |
 | Codex | Watch rollout files (no setup needed); optional hooks for "waiting on approval" | Rollout files |
 | pi | ohmai extension | Session files |
 
@@ -430,6 +430,12 @@ What this means for ohmai:
 - **Verified with a real prompt** (`pi -p -e ohmai.ts`, Anthropic auth): the file went `busy` and ohmai took an assertion within 0.5s; on exit the file was removed and the assertion released.
 - `agent_start` and `agent_settled` fire as documented in print mode. `ui_prompt_*` (waiting) is covered by unit tests only so far.
 - pi reads the same per-process status files as Claude through the shared `StatusRecordScanner`: pid liveness with the recorded process start, and the quiet limit uses the `sessionFile` modification time.
+
+### Claude Code 2.1.346+: a `shell` status (2026-12-14)
+
+- Status files can say `shell`. Watched once a second on 2.1.347, a session went `busy` → `shell` when one of its commands had run a few seconds, and back to `busy` when it finished. A session whose command runs for an hour stays `shell` the whole time, and background jobs (`kind: "bg"`) use it too.
+- ohmai treats `shell` as working. The quiet limit still applies, from transcript modification times, so a long command that writes nothing stops keeping the Mac awake after it.
+- 2.1.347 also adds `sessionSince` after `/clear`. ohmai doesn't read it.
 
 ## Session identity across resume, clear and fork (2026-12-14)
 

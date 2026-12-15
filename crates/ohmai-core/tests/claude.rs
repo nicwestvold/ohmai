@@ -7,6 +7,19 @@ use std::{
 use tempfile::tempdir;
 
 #[test]
+fn a_running_command_is_working() {
+    // Claude Code 2.1.346 added `shell` while a command it started is running.
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.347/sessions",
+    );
+    let dir = tempdir().unwrap();
+    fs::copy(fixtures.join("shell.json"), dir.path().join("4242.json")).unwrap();
+    let report = claude::scan(dir.path());
+    assert_eq!(report.coverage, Coverage::Complete);
+    assert_eq!(report.sessions[0].activity, Activity::Working);
+}
+
+#[test]
 fn status_fixtures_are_independent_observations() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../Packages/OhmaiCore/Tests/OhmaiClaudeAdapterTests/Fixtures/claude-2.1.325/sessions",

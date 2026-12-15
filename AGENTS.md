@@ -69,7 +69,7 @@ Main components:
 - Never test `disablesleep` changes without a way to restore. Check with `pmset -g | grep -i sleepdisabled`.
 
 ### Undocumented agent signals
-- `~/.claude/sessions/<pid>.json` (status: busy / idle / waiting) and the Codex rollout file formats are **undocumented** and can change in any agent release.
+- `~/.claude/sessions/<pid>.json` (status: busy / idle / waiting / shell) and the Codex rollout file formats are **undocumented** and can change in any agent release.
 - Parse them defensively: unknown fields are ignored, and unknown values are logged once and treated as "unknown", never as busy forever.
 - Cross-check with a second signal: for Claude, pid liveness plus transcript modification times. (No Claude hooks plugin in v1. Codex hooks are optional, for approval-waiting.)
 

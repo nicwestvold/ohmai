@@ -72,6 +72,13 @@ struct ClaudeSessionFileTests {
         #expect(file.processStart == fixtureProcessStart)
     }
 
+    /// Claude Code 2.1.346 added `shell`: a command Claude started is running.
+    @Test func aRunningCommandIsBusy() throws {
+        let file = try #require(ClaudeSessionFile.parse(fixture("shell", version: "claude-2.1.347")))
+        #expect(file.status == .busy)
+        #expect(file.pid == fixturePid)
+    }
+
     @Test func aPidMustBeAPositiveWholeNumber() throws {
         let invalid: [Any] = [4242.5, true, "4242", -1, 0, 4_294_967_296.0, 1e300]
         for pid in invalid {
