@@ -98,6 +98,15 @@ struct CodexRolloutTests {
         #expect(!plain.isSubagent && plain.hasOpenTurn)
     }
 
+    /// Codex 0.179 spawned threads repeat the parent's `session_meta` after their own.
+    @Test func aSpawnedThreadKeepsItsOwnMetadata() {
+        let own = #"{"timestamp":"2026-11-14T20:11:18.952Z","ordinal":0,"type":"session_meta","payload":{"id":"s","parent_thread_id":"a","source":{"subagent":{"thread_spawn":{"parent_thread_id":"a","depth":1}}}}}"#
+        let parent = #"{"timestamp":"2026-11-14T20:11:18.952Z","ordinal":1,"type":"session_meta","payload":{"id":"a","cwd":"/p"}}"#
+        var r = CodexRollout()
+        r.feed(Data((own + "\n" + parent + "\n").utf8))
+        #expect(r.sessionId == "s" && r.isSubagent && r.cwd == nil)
+    }
+
     @Test func parsesTimestamps() throws {
         let fractional = try #require(Header.parseTimestamp("2026-11-14T20:11:18.952Z"))
         #expect(abs(fractional.timeIntervalSince1970 - 1_794_687_078.952) < 0.001)

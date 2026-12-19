@@ -170,11 +170,12 @@ impl Rollout {
             };
             self.last_evidence_at = self.last_evidence_at.max(at);
             match record.kind {
+                // A spawned thread's rollout repeats its parent's `session_meta` after its
+                // own, with the forked history. The first one names this file's thread.
+                "session_meta" if self.metadata.is_some() => {}
                 "session_meta" => {
                     let meta: Metadata = serde_json::from_str(record.payload.get()).ok()?;
-                    if !scan::valid_metadata(&meta.id, meta.cwd.as_deref())
-                        || self.metadata.is_some()
-                    {
+                    if !scan::valid_metadata(&meta.id, meta.cwd.as_deref()) {
                         return None;
                     }
                     self.metadata = Some(meta);
@@ -643,6 +644,18 @@ mod tests {
             .into_iter()
             .map(|s| s.id)
             .collect();
+        assert_eq!(ids, ["a"]);
+        // Codex 0.179 spawned threads repeat the parent's metadata after their own.
+        let parent = r#"{"timestamp":"2026-12-14T10:00:00Z","type":"session_meta","payload":{"id":"a","parent_thread_id":null}}"#;
+        let spawned = r#"{"timestamp":"2026-12-14T10:00:00Z","type":"session_meta","payload":{"id":"s","parent_thread_id":"a","source":{"subagent":{"thread_spawn":{"parent_thread_id":"a","depth":1}}}}}"#;
+        fs::write(
+            dir.path().join("rollout-s.jsonl"),
+            format!("{spawned}\n{parent}\n{STARTED}\n{DONE}\n"),
+        )
+        .unwrap();
+        let report = Reader::default().discover(dir.path(), now);
+        assert_eq!(report.coverage, Coverage::Complete);
+        let ids: Vec<_> = report.sessions.into_iter().map(|s| s.id).collect();
         assert_eq!(ids, ["a"]);
         // An explicit null is not a parent.
         let plain = r#"{"type":"session_meta","payload":{"id":"n","parent_thread_id":null}}"#;

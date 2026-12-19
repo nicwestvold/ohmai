@@ -26,6 +26,8 @@ public struct CodexRollout: Sendable, Equatable {
     /// Lines whose layout didn't match; logged by the adapter.
     public private(set) var unrecognizedLines = 0
 
+    private var sawSessionMeta = false
+
     /// Bytes after the last newline, waiting for the rest of their line.
     private var partial = Data()
 
@@ -61,7 +63,9 @@ public struct CodexRollout: Sendable, Equatable {
 
         switch (header.type, header.payloadType) {
         case ("session_meta", _):
-            readSessionMeta(line)
+            // A spawned thread's rollout repeats its parent's after its own; the first wins.
+            if !sawSessionMeta { readSessionMeta(line) }
+            sawSessionMeta = true
         case ("event_msg", "task_started"):
             if openTurns == 0 { turnStartedAt = header.timestamp }
             openTurns += 1
