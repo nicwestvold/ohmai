@@ -8,7 +8,7 @@ PRODUCT_BUNDLE_IDENTIFIER = com.westvold.ohmai
 
 // Versions. CURRENT_PROJECT_VERSION is the build number (CFBundleVersion):
 // monotonically increasing, never reused or decreased (bump with `agvtool next-version -all`).
-MARKETING_VERSION = 0.4.0
+MARKETING_VERSION = 0.4.1
 CURRENT_PROJECT_VERSION = 23
 VERSIONING_SYSTEM = apple-generic
 
