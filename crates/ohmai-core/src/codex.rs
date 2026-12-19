@@ -306,18 +306,22 @@ impl Reader {
                     return;
                 }
                 #[cfg(target_os = "macos")]
-                let held = self
+                let holds = self
                     .writers
                     .get_or_insert_with(writers::Writers::scan)
-                    .holds(&info)
-                    == Some(true);
+                    .holds(&info);
                 #[cfg(not(target_os = "macos"))]
-                let held = false;
+                let holds = None;
+                let held = holds == Some(true);
                 if held || now.duration_since(time).unwrap_or_default() <= RECENT {
-                    recent.push(Reverse((held, time, path)));
-                    if recent.len() > MAX_FILES {
+                    recent.push(Reverse((held, time, path, holds == Some(false))));
+                    // The oldest unheld rollout goes first. One a complete writer check
+                    // found unheld was closed, so dropping it hides no session. Spawned
+                    // threads fill the window fast: each is a rollout of its own.
+                    if recent.len() > MAX_FILES
+                        && recent.pop().is_some_and(|Reverse((.., closed))| !closed)
+                    {
                         report.coverage = Coverage::Partial;
-                        recent.pop();
                     }
                 }
             },
@@ -326,7 +330,7 @@ impl Reader {
         let mut previous = std::mem::take(&mut self.files);
         // A held rollout stays listed past the history window: its session is still
         // open, even if it has been idle for days.
-        for Reverse((_, _, path)) in recent.into_sorted_vec() {
+        for Reverse((_, _, path, _)) in recent.into_sorted_vec() {
             let Some((metadata, state)) = update(&path, previous.remove(&path), &mut remaining)
             else {
                 report.coverage = Coverage::Partial;
@@ -554,7 +558,13 @@ mod tests {
         let mut reader = Reader::default();
         let now = SystemTime::now();
         let report = reader.discover(root, now);
-        assert_eq!(report.coverage, Coverage::Partial);
+        // No process holds these, so on macOS the dropped one is known closed.
+        let dropped = if cfg!(target_os = "macos") {
+            Coverage::Complete
+        } else {
+            Coverage::Partial
+        };
+        assert_eq!(report.coverage, dropped);
         assert_eq!(reader.files.len(), MAX_FILES);
         assert_eq!(report.sessions.len(), 1);
         assert!(
