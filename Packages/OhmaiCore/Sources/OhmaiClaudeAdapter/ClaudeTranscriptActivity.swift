@@ -5,7 +5,9 @@ import OhmaiAdapterSupport
 /// only. Never opens a transcript: they contain the user's code and prompts.
 ///
 /// Layout: `~/.claude/projects/<folder>/<sessionId>.jsonl`, with subagents in
-/// `<folder>/<sessionId>/subagents/*.jsonl`.
+/// `<folder>/<sessionId>/subagents/*.jsonl`. Workflow agents write one level deeper, in
+/// `subagents/workflows/<runId>/*.jsonl`, and a running workflow can leave the main
+/// transcript untouched for longer than the quiet limit.
 public final class ClaudeTranscriptActivity: TranscriptActivity, @unchecked Sendable {
     private let projects: URL
     /// Remembered transcript location per session, so a scan doesn't list every project.
@@ -28,14 +30,11 @@ public final class ClaudeTranscriptActivity: TranscriptActivity, @unchecked Send
         // Session ids are UUIDs; refuse anything that could walk the filesystem.
         guard !sessionId.isEmpty, !sessionId.contains("/"), !sessionId.contains("..") else { return nil }
         guard let transcript = locate(sessionId) else { return nil }
-        let fm = FileManager.default
         var newest = modified(transcript)
         let subagents = transcript.deletingPathExtension().appending(path: "subagents", directoryHint: .isDirectory)
-        if let entries = try? fm.contentsOfDirectory(
-            at: subagents, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) {
-            for entry in entries where entry.pathExtension == "jsonl" {
-                if let m = modified(entry), m > (newest ?? .distantPast) { newest = m }
-            }
+        newest = [newest, newestTranscript(in: subagents)].compactMap { $0 }.max()
+        for run in directories(in: subagents.appending(path: "workflows", directoryHint: .isDirectory)) {
+            newest = [newest, newestTranscript(in: run)].compactMap { $0 }.max()
         }
         return newest
     }
@@ -55,6 +54,18 @@ public final class ClaudeTranscriptActivity: TranscriptActivity, @unchecked Send
             }
         }
         return nil
+    }
+
+    private func newestTranscript(in directory: URL) -> Date? {
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+        return entries.filter { $0.pathExtension == "jsonl" }.compactMap(modified).max()
+    }
+
+    private func directories(in directory: URL) -> [URL] {
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        return entries.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
     }
 
     private func modified(_ url: URL) -> Date? {

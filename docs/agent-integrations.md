@@ -113,7 +113,7 @@ There are 33 events in total. The others (Setup, UserPromptExpansion, MessageDis
 
 ### Usage data
 
-**Transcripts:** `~/.claude/projects/<slugified-cwd>/<sessionId>.jsonl`. Subagents write to `<sessionId>/subagents/agent-*.jsonl`.
+**Transcripts:** `~/.claude/projects/<slugified-cwd>/<sessionId>.jsonl`. Subagents write to `<sessionId>/subagents/agent-*.jsonl`, and workflow agents to `<sessionId>/subagents/workflows/<runId>/agent-*.jsonl`.
 
 Each `type: "assistant"` line includes:
 - `sessionId`, `timestamp`, `cwd`, `version`, `requestId`, `isSidechain`, `message.model`
@@ -380,7 +380,7 @@ function YEe(h){
 - **No heartbeat writes.** While a session stays `busy`, the file isn't rewritten at all (`updatedAt` didn't move for over a minute of continuous work). Watching for file changes alone can't renew a lease, so the adapter re-reads the directory every 30s while any session is busy or waiting.
 - **`procStart`** is the process start time as a ctime-style string **in UTC** (e.g. `Sat Nov 14 20:56:27 2026`), matching `TZ=UTC ps -o lstart`. **`startedAt`** (epoch ms) is about 2s after the kernel's process start. Either one detects a reused pid: compare with `sysctl(KERN_PROC_PID)`'s `p_starttime`.
 - Other fields seen in 2.1.325: `startedAt`, `procStart`, `pidDomain`, `peerProtocol`, `peerFeatures`, `tmux`, `nameSource`, `nameSince`, `asksForConvertedSkills`. Each `<pid>.json` sits next to a `<pid>.<hash>.key` file, which ohmai never reads.
-- **Proof of life:** transcripts live at `~/.claude/projects/<folder>/<sessionId>.jsonl` and subagents at `<folder>/<sessionId>/subagents/*.jsonl`. Their modification times show a busy session is really working. ohmai only stats them, and never opens them for this.
+- **Proof of life:** transcripts live at `~/.claude/projects/<folder>/<sessionId>.jsonl` and subagents at `<folder>/<sessionId>/subagents/*.jsonl`, workflow agents one level deeper at `subagents/workflows/<runId>/*.jsonl`. While a workflow runs, the session stays `busy` but the main transcript can go quiet for over an hour, so workflow agents' writes count too. Their modification times show a busy session is really working. ohmai only stats them, and never opens them for this.
 - **`name` is derived from the conversation**, so ohmai treats it as message content and never reads it.
 
 ### Codex 0.169.0: hooks work, but untrusted hooks silently don't run

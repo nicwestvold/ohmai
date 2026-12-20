@@ -326,6 +326,20 @@ struct ClaudeTranscriptActivityTests {
         #expect(activity.lastWrite(sessionId: "s1") == Date(timeIntervalSince1970: 3000))
     }
 
+    @Test func findsWorkflowAgentTranscripts() throws {
+        let root = try tree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appending(path: "-Users-example-demo")
+        let run = project.appending(path: "s1/subagents/workflows/wf_1")
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
+        try touch(project.appending(path: "s1.jsonl"), at: Date(timeIntervalSince1970: 1000))
+        try touch(project.appending(path: "s1/subagents/agent-a.jsonl"), at: Date(timeIntervalSince1970: 2000))
+        try touch(run.appending(path: "agent-b.jsonl"), at: Date(timeIntervalSince1970: 4000))
+        try touch(run.appending(path: "agent-b.meta.json"), at: Date(timeIntervalSince1970: 5000))
+        let activity = ClaudeTranscriptActivity(projects: root)
+        #expect(activity.lastWrite(sessionId: "s1") == Date(timeIntervalSince1970: 4000))
+    }
+
     @Test func missingSessionIsNil() throws {
         let root = try tree()
         defer { try? FileManager.default.removeItem(at: root) }
